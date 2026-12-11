@@ -26,6 +26,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 - Remaining German text outside the translations is now English: the default nickname (`Guest`), the source-archive build message, and the test data.
 - Setup fetches only the pinned Scratch commit instead of the full history, and setup and build stop if the checkout is at a different commit. The commit is pinned in one place, `scripts/editor.mjs`.
 - `tar` is a declared dev dependency instead of being borrowed from the Scratch editor's dependencies.
+- Browser tests no longer use fixed sleeps. They wait for the edit reservation to be released, and drag steps are paced by the sender's own update clock and wait until the observer has received each update.
 - Browser tests run in English by default and read their UI labels from `public/i18n.js` through a shared helper (`test/browser/helpers.js`). The language-switching test still covers German.
 - `public/style.css` is now formatted for readability.
 - `package.json` declares the required Node.js version and repository metadata.

@@ -33,3 +33,28 @@ export async function join(browser, path, name, {viewport = {width: 1440, height
     await waitUntilReady(page);
     return {page, context};
 }
+
+/** Counts drag previews the observer receives, so tests can wait for delivery instead of sleeping. */
+export async function trackDragPresence(observer) {
+    await observer.evaluate(() => {
+        const {client} = window.spriteDuet;
+        const receive = client.receivePresence.bind(client);
+        window.dragPresenceReceived = 0;
+        client.receivePresence = message => {
+            if (message.presence?.drag) window.dragPresenceReceived++;
+            return receive(message);
+        };
+    });
+}
+
+/**
+ * Moves the sender's pointer as one paced drag step and waits until the observer has received the update.
+ * The client drops pointer updates sent less than 40 ms apart, so each step waits until the sender's last update
+ * is at least `interval` ms old, measured on the sender's own clock, instead of sleeping for a fixed time.
+ */
+export async function dragStep(sender, observer, x, y, interval) {
+    const received = await observer.evaluate(() => window.dragPresenceReceived);
+    await sender.waitForFunction(ms => performance.now() - (window.spriteDuet.client.lastSent || 0) >= ms, interval);
+    await sender.mouse.move(x, y);
+    await observer.waitForFunction(count => window.dragPresenceReceived > count, received);
+}
