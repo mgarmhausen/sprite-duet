@@ -1,112 +1,110 @@
 # SpriteDuet
 
-A live coding playground for two, built on the open-source Scratch editor. Repository name: `sprite-duet`.
+A live coding playground for two, built on the open-source Scratch editor.
 
-Zwei getrennte Browser-Sitzungen bearbeiten ein privates Projekt mit dem echten Scratch-Editor. Farbige Mauszeiger und eine halbtransparente Vorschau zeigen laufende Ziehbewegungen. Abgelegte Blockänderungen und bestätigte Feldänderungen werden geteilt und auf dem lokalen Server gespeichert.
+Open the same private project in two browsers to code together. Each person can see the other's named cursor and a preview of the block they are dragging. SpriteDuet shares block edits and saves them on the server.
 
-## Starten
+## Getting started
 
-Voraussetzungen: Node.js 24, npm und Git. Für Browser-Tests wird Google Chrome verwendet.
+You'll need Node.js 24, npm, and Git. The browser test suite uses Google Chrome.
 
-```powershell
+```sh
 npm ci
 npm run setup
 npm start
 ```
 
-Anschließend `http://127.0.0.1:4173` öffnen. `npm run setup` lädt den unten genannten Scratch-Stand, installiert dessen Abhängigkeiten und baut den Editor. Auf diesem Rechner sind Installation und Build bereits ausgeführt; zum erneuten Start reicht `npm start`.
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173). The setup command downloads the pinned Scratch editor, installs its dependencies, and builds it. Once setup is complete, use `npm start` to run the app again.
 
-1. „Gemeinsames Projekt starten“ anklicken und Spitznamen eingeben.
-2. „Freund einladen“ kopiert den privaten Raumlink.
-3. Den Link in einem zweiten Browserfenster oder auf einem zweiten Rechner öffnen und einen anderen Spitznamen wählen.
-4. Blöcke verschieben, aus der Palette ziehen oder Zahlen verändern. Die andere Sitzung sieht Maus und Vorschau bereits während des Ziehens. Die grüne Flagge startet das Programm jeweils lokal.
-5. Über „↓ .sb3“ eine normale Scratch-Projektdatei herunterladen.
+1. Select **Start a shared project** and enter a nickname.
+2. Select **Invite a friend** to copy the private room link. Open it in a second browser window or on another computer and choose a different nickname.
+3. Move blocks, drag new blocks from the palette, or edit a number. The other person can see your cursor and the preview as you drag.
+4. Use the green flag to run the project in your browser. Select **↓ .sb3** to export a standard Scratch project file.
 
-Für zwei Rechner im selben vertrauenswürdigen WLAN den Server explizit im Netzwerk verfügbar machen:
+### Play on two computers
+
+By default, the server listens on `127.0.0.1:4173`. Set `HOST` as shown below to make it reachable from another computer on your trusted local network.
 
 ```powershell
+# PowerShell
 $env:HOST='0.0.0.0'
 npm start
 ```
 
-Auf beiden Rechnern `http://<LAN-IP-des-Serverrechners>:4173` verwenden. Auf einem anderen Rechner bezeichnet `127.0.0.1` dessen eigenen Rechner. Windows kann beim ersten Netzwerkstart nach einer Firewallfreigabe fragen. Für Nutzung über verschiedene Haushalte ist noch ein Server mit HTTPS erforderlich; der Prototyp wurde nicht öffentlich bereitgestellt.
+```sh
+# macOS or Linux
+HOST=0.0.0.0 npm start
+```
 
-Optional setzt `$env:PORT='4180'` einen anderen Port. Standardmäßig bindet der Server ausschließlich an `127.0.0.1`.
+On both computers, open `http://<server-lan-ip>:4173` so the invite link points to an address both can reach. Windows may ask you to allow local network access. Set `PORT` to use a different port. To collaborate from separate households, deploy the app to a server with HTTPS.
 
-## Enthalten
+## Features
 
-- Startseite, Einladungsdialog und Scratch-Editor auf Deutsch und Englisch. SpriteDuet startet auf Deutsch, wenn der Browser Deutsch bevorzugt, und sonst auf Englisch. Die Sprachauswahl merkt sich die Einstellung im Browser. Beim Wechsel im Editor wird derselbe Raum nach dem Speichern neu geladen.
-- Private Räume mit zufälligen 144-Bit-Links und höchstens zwei gleichzeitig verbundenen Sitzungen.
-- Mauszeiger mit Name und Teilnehmerfarbe, bis zu 25 Übertragungen pro Sekunde bei Bewegung.
-- Mitbewegte Blockvorschau inklusive neuer Blöcke aus der Palette; SVG-Inhalte werden vor Anzeige auf erlaubte Elemente und Attribute beschränkt.
-- Workspace-Koordinaten für verschiedene Zoomstufen und Scrollpositionen; optionales Folgen der Ansicht.
-- Kurzlebige serverseitige Reservierung der bearbeiteten Figur; Freigabe nach Bearbeitung, Trennung oder Ablauf.
-- Geordnete Blockereignisse, Bestätigung nach Dateispeicherung und Erkennung erneut gesendeter Operationen.
-- Wiederherstellung aus Startprojekt und Ereignisprotokoll nach Neuladen, Wiederverbinden oder Serverneustart.
-- Lokaler `.sb3`-Export und Download des zugehörigen Quellcodes.
+- The home page, join dialog, and editor are available in English and German. The app starts in German when the browser prefers German and in English otherwise. It remembers your choice. Changing languages in the editor waits for pending saves before reopening the same room.
+- Private rooms support up to two simultaneous connections and use random 144-bit invite links.
+- Named, color-coded cursors update up to 25 times per second while moving. Drag previews include new blocks from the palette. The app sanitizes SVG previews before displaying them.
+- Workspace coordinates keep previews aligned at different zoom levels and scroll positions. You can also follow the other person's view.
+- A short server-side reservation gives one person edit access to the sprite at a time. It clears when editing ends, the connection closes, or the reservation expires.
+- The server records block edits in order, confirms them after writing to disk, and recognizes duplicate operations. The room restores from its starter project and event log after a reload, reconnect, or server restart.
+- Export your project as an `.sb3` file or download the application's source code.
 
-## Bewusster Umfang
+## Prototype scope
 
-Dieser Prototyp erprobt gemeinsames Programmieren im Codebereich der vorhandenen Figur. Kostüm-/Klangbearbeitung, weitere Figuren, Umbenennen, Projektimport, Erweiterungen und die üblichen Scratch-Kontofunktionen werden nicht angeboten. Die entsprechenden Oberflächenelemente sind ausgeblendet bzw. deaktiviert. Bühnenauswahl ist im Prototyp deaktiviert.
+Both participants can edit scripts for the starter sprite. The current editor focuses on code. Costume and sound editing, additional sprites, renaming, project import, extensions, stage selection, and Scratch accounts are outside the current scope.
 
-Während einer Bearbeitung ist zunächst die gesamte Figur kurz reserviert. Beide Kinder können abwechselnd ohne manuelle Übergabe arbeiten und die laufende Arbeit des anderen sehen. Freies gleichzeitiges Umbauen desselben Blockstapels ist noch kein Bestandteil.
+Participants take turns editing the sprite and can watch each other's work as it happens. The reservation passes automatically. The green flag runs the project separately in each browser, with its own keyboard input, stage state, and random values. Changes to block fields are shared when confirmed.
 
-Das Ausführen über die grüne Flagge erfolgt pro Browser. Laufzeit, Tastatureingaben, Bühnenpositionen und Zufallswerte werden nicht zwischen den Browsern synchronisiert. Feldwerte werden beim Bestätigen geteilt; einzelne noch unbestätigte Tastendrücke sind kein gemeinsamer Texteditor.
+Editing pauses when the connection drops. Reconnecting restores the last confirmed state, so an unconfirmed edit may be lost. Undo uses Scratch's local history. Offline collaboration, version restore, and resolving concurrent undo operations are outside the current scope.
 
-Bei Verbindungsverlust pausiert die Bearbeitung; nach Wiederverbindung wird der bestätigte Serverstand geladen. Eine noch nicht bestätigte Aktion kann dabei entfallen. Es gibt keinen Offline-Mehrbenutzerbetrieb und keine Versionsauswahl zum Wiederherstellen alter Stände. Lokale Rückgängig-Aktionen verwenden Scratchs Undo; beliebige konkurrierende Undo-Konflikte sind nicht abschließend gelöst.
+Anyone with the room link can join. Room files are stored under `data/` on the server. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard, invite revocation, or production hosting safeguards. The bundled Scratch editor may still use upstream resources or services.
 
-Raumlinks geben Zugang zum jeweiligen Projekt. Für diesen privaten Prototyp existieren noch keine Elternverwaltung, keine widerrufbaren Einladungen und keine produktionsreife Betriebs- oder Lastabsicherung. Raumdateien liegen unter `data/`; sie werden nicht an Drittanbieter geschickt. Der Scratch-Editor enthält jedoch weiterhin Ressourcen und Funktionen seines Upstreams; dies ist keine zugesicherte vollständig netzunabhängige Anwendung.
+## Architecture
 
-## Architektur
+- `server/index.mjs` serves files and creates rooms. The WebSocket endpoint checks the browser's origin.
+- `server/rooms.mjs` manages participants, reservations, presence, and the event log. It saves room state by atomically replacing JSON files.
+- `public/app.js` embeds the standalone Scratch editor and provides the room interface.
+- `public/i18n.js` contains the English and German interface text.
+- `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.
+- `scripts/build-editor.mjs` builds the editor and exposes its workspace to the app. `scripts/package-source.mjs` creates the source archive.
 
-- `server/index.mjs`: HTTP-Dateiauslieferung, Raumerstellung und WebSocket-Endpunkt mit Prüfung der Browser-Origin.
-- `server/rooms.mjs`: Teilnehmer, Reservierungen, Präsenzweiterleitung, Ereignisprotokoll und atomar ersetzte JSON-Dateien.
-- `public/app.js`: Einbettung der offiziellen Standalone-GUI und deutschsprachige Raumoberfläche.
-- `public/live-client.js`: Editoradapter, Ereignisanwendung, Mauszeiger, SVG-Vorschau und Wiederverbinden.
-- `scripts/build-editor.mjs`: reproduzierbare Workspace-Anbindung und Browser-Build; `scripts/package-source.mjs`: Quellcodearchiv ohne Raumdaten.
+The app keeps presence updates separate from saved edits. The recipient displays the preview as an overlay. Shared Scratch events update the project itself. Cursor and preview movements are smoothed between updates. The app samples the block position after Blockly processes the pointer event so the cursor and preview reflect the same movement.
 
-Die Präsenz läuft getrennt von den gespeicherten Projektänderungen. Mausbewegungen werden nicht in der Projektgeschichte abgelegt und nicht nach einer Trennung erneut abgespielt. Die Vorschau verändert beim Empfänger noch keine echten Blöcke. Erst bestätigte Scratch-Ereignisse ändern das Projekt.
+The editing browser determines Blockly's automatic collision corrections. When the receiving browser applies a remote edit, it temporarily suppresses those corrections and flushes pending rendering. Otherwise, detaching a nested block can trigger a delayed `bump` event on the receiving side. The server would reject it as a new edit from that participant, which can cause a repeated reset of the editor.
 
-Mauszeiger und Blockvorschau werden zwischen empfangenen Positionen zeitbasiert geglättet. Die Position eines gezogenen Blocks wird nach den Blockly-Mausereignissen abgetastet, damit Zeiger und Block denselben Zustand zeigen. Die SVG-Vorschau bleibt während des Ziehens bestehen und erhält eine Zeichenfläche in tatsächlicher Blockgröße mit festem Transformationsursprung.
+The starter project assigns stable IDs to the shadow blocks that hold number fields. Both browsers can then apply changes to the same fields. New blocks receive shared IDs from their creation events.
 
-Automatische Kollisionskorrekturen von Blockly werden nur vom bearbeitenden Browser bestimmt. Beim Anwenden fremder Ereignisse werden ausstehende Render-Vorgänge synchron mit deaktivierter Kollisionskorrektur abgeschlossen. Sonst kann insbesondere das Herausziehen eines verschachtelten Blocks im zuschauenden Browser ein verzögertes `bump`-Ereignis auslösen: Dieses würde als eigene Änderung abgelehnt und eine Rücksetzschleife erzeugen. Die vorübergehend angepassten Blockmethoden werden unmittelbar danach wiederhergestellt.
+## Building the editor
 
-Scratch serialisiert einfache Zahlenfelder normalerweise ohne feste Schattenblock-IDs. Das Startprojekt verwendet daher explizite Schattenblock-IDs, damit beide Browser dieselben Feldänderungen adressieren. Neue Blöcke erhalten ihre gemeinsamen IDs aus den übertragenen Erstellungsereignissen.
+SpriteDuet uses the [Scratch Foundation's open-source editor](https://github.com/scratchfoundation/scratch-editor) at commit `ee8bd63153def348c3e481220589f47089050960` (GUI and VM 15.3.0, Scratch Blocks 2.2.10). Setup downloads it into the Git-ignored directory `research/scratch-editor`.
 
-## Editor-Build
+The build adds a `scratch-live-workspace` host event at `this.attachVM()` in `packages/scratch-gui/src/containers/blocks.jsx`. The app receives the workspace, Scratch Blocks, and the VM through that event.
 
-SpriteDuet basiert auf dem [Open-Source-Editor der Scratch Foundation](https://github.com/scratchfoundation/scratch-editor) in Commit `ee8bd63153def348c3e481220589f47089050960` (GUI/VM 15.3.0, Scratch Blocks 2.2.10). Die Kopie liegt unter `research/scratch-editor` und ist von diesem Repository ausgeschlossen. Sie wird bei einem neuen Setup heruntergeladen.
+Setup installs Scratch dependencies with `--ignore-scripts` to skip building native graphics test modules on Windows. The prototype disables micro:bit firmware support. It bundles Storage and Task Herder from their TypeScript sources using the loader's `transpileOnly` option. This build may emit an upstream warning about the type-only `AssetId` export.
 
-Der Build ergänzt an `this.attachVM()` in `packages/scratch-gui/src/containers/blocks.jsx` ein Host-Ereignis namens `scratch-live-workspace`. Es liefert Workspace, ScratchBlocks und VM direkt an die Anwendung. Es werden keine internen React-Fiber-Strukturen ausgelesen.
-
-Die Scratch-Abhängigkeiten werden mit `--ignore-scripts` installiert, da native Grafik-Testmodule unter Windows sonst unnötig gebaut werden. Die Hardware-Firmware für micro:bit ist im Prototyp deaktiviert. Storage und Task-Herder werden aus den vorhandenen TypeScript-Quellen gebündelt; deren TS-Loader arbeitet für diesen Integrations-Build mit `transpileOnly`. Der gesamte Scratch-Monorepo-Testlauf und dessen vollständige Typprüfung sind damit nicht behauptet. Es kann eine Upstream-Warnung zu `AssetId` als reinem TypeScript-Typ erscheinen.
-
-```powershell
+```sh
 npm run build
 npm run source
 ```
 
-`build` erzeugt `dist/editor` und anschließend `dist/source.tar.gz`. Nach Änderungen an App-Dateien genügt `npm run source`, um den Quellcodedownload zu aktualisieren. Der Server liest App-Dateien direkt; ein Browser-Neuladen übernimmt sie.
+The build produces `dist/editor` and `dist/source.tar.gz`. After editing app files, reload the browser to see the changes and run `npm run source` to refresh the downloadable source archive.
 
-## Verifikation
+## Testing
 
-```powershell
+```sh
 npm test
 npm run test:browser
 ```
 
-Die Servertests prüfen Raumbeschränkung, Reservierung, Freigabe, dauerhafte Bestätigung, doppelte Operationen und Trennung von Präsenz und Projektdaten. Die Browser-Tests verwenden zwei getrennte Chrome-Kontexte mit verschiedenen Fenstergrößen und prüfen reale Mausaktionen, gemeinsame Feldwerte und VM-Zustände, neue Palettenblöcke, Zoom, Neuladen, Wiederverbinden und Export. Ein zusätzlicher Regressionstest prüft pro Animationsframe, dass die Ziehvorschau zwischen Netzwerkpaketen weiterläuft, sichtbar bleibt und dabei nicht neu aufgebaut wird. Bildschirmaufnahmen liegen nach dem Lauf unter `test-results/`.
+Server tests cover room limits, edit reservations, persistence, duplicate operations, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
 
-Drei weitere Regressionen ziehen Blöcke aus unterschiedlichen Positionen eines bestehenden Stapels, einschließlich des Schleifeninneren. Sie prüfen, dass der zuschauende Browser keine eigenen Bewegungsereignisse sendet und keinen Projektstand neu lädt. Nach Ablegen, Rollenwechsel und Neuladen werden die Blockverbindungen und Positionen beider Browser verglichen.
+The browser suite uses a running server on port 4173 or starts one if needed. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
 
-`npm run test:browser` startet bei Bedarf selbst einen Testserver auf Port 4173 und verwendet einen bereits laufenden Server weiter. Mit `SPRITE_DUET_TEST_PORT` kann der Testlauf einen eigenen Port verwenden.
+## License and credits
 
-## Lizenz und Quellen
+SpriteDuet is distributed under [AGPL-3.0-only](LICENSE). It is an independent project with no affiliation with or endorsement from the Scratch Foundation. The Scratch source retains its upstream license, copyright, and trademark notices.
 
-AGPL-3.0-only, siehe `LICENSE`. Der enthaltene Scratch-Quellcode behält seine Lizenz-, Urheber- und Markenhinweise. „SpriteDuet“ ist ein unabhängiges privates Experiment und kein offizielles Scratch-Angebot. Die Dokumentation zu Scratchs Marken befindet sich im Upstream unter `TRADEMARK`.
+The app serves the complete corresponding source at `/source`, including the modified Scratch editor and build instructions. The archive excludes room data, Git metadata, build output, and installed dependencies.
 
-Der laufende Server bietet unter `/source` das vollständige Quellcodearchiv einschließlich des angepassten Scratch-Editors und der Build-Anleitung zum Download an. `data/`, Git-Metadaten, erzeugte Builds und installierte Abhängigkeiten sind daraus ausgeschlossen.
+### Acknowledgments
 
-## Danksagung
-
-Danke an die Mitwirkenden von [Blocklive / LiveScratch](https://github.com/BlockliveScratch/Blocklive). Ihr Projekt diente uns als technische Referenz für die Übertragung von Scratch-Blockänderungen zwischen Browsern. Die Umsetzung in SpriteDuet ist eigenständig und enthält keinen übernommenen Blocklive-Code.
+Thanks to the contributors to [Blocklive / LiveScratch](https://github.com/BlockliveScratch/Blocklive). Their project served as a technical reference for sharing Scratch block edits between browsers. SpriteDuet implements that synchronization independently.
