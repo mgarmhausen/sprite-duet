@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {join, rejoin} from './helpers.js';
+import {dragStep, join, rejoin, trackDragPresence} from './helpers.js';
 
 test('drag previews stay stable and move between network updates', async ({browser, request}) => {
     const room = await (await request.post('/api/rooms')).json();
@@ -17,6 +17,7 @@ test('drag previews stay stable and move between network updates', async ({brows
     await expect(b.locator('.remote-ghost')).toBeVisible();
     expect(await b.locator('.remote-ghost').getAttribute('width')).not.toBe('1');
     expect(await b.locator('.remote-ghost').getAttribute('height')).not.toBe('1');
+    await trackDragPresence(b);
     await b.evaluate(() => {
         const remote = [...window.spriteDuet.client.remotes.values()][0];
         const trace = window.dragTrace = {frames: [], replaced: 0, events: [], messages: []};
@@ -37,11 +38,8 @@ test('drag previews stay stable and move between network updates', async ({brows
         requestAnimationFrame(sample);
         window.stopDragTrace = () => {running = false; mutation.disconnect();};
     });
-    // Deliberately slower packets make stepped rendering and preview replacement observable.
-    for (let i = 1; i <= 25; i++) {
-        await a.mouse.move(point.x + 35 + i * 5, point.y + 20 + i * 2);
-        await a.waitForTimeout(65);
-    }
+    // Deliberately slower packets (65 ms apart) make stepped rendering and preview replacement observable.
+    for (let i = 1; i <= 25; i++) await dragStep(a, b, point.x + 35 + i * 5, point.y + 20 + i * 2, 65);
     const trace = await b.evaluate(() => {window.stopDragTrace(); return window.dragTrace;});
     const movements = trace.frames.slice(1).filter((frame, i) => Math.abs(frame.x - trace.frames[i].x) > .02).length;
     console.log(JSON.stringify({frames: trace.frames.length, movements, messages: trace.messages.length, missing: trace.messages.filter(message => !message.drag).length, replaced: trace.replaced, events: trace.events}));
@@ -85,10 +83,9 @@ for (const blockId of ['demo-turn', 'demo-move', 'demo-loop']) test(`extracting 
     await a.mouse.down();
     await a.mouse.move(point.x + 65, point.y + 40, {steps: 12});
     await expect(b.locator('.remote-ghost')).toBeVisible();
-    for (let i = 0; i < 32; i++) {
-        await a.mouse.move(point.x + 65 + i * 3, point.y + 40 + Math.sin(i / 3) * 30);
-        await a.waitForTimeout(45);
-    }
+    await trackDragPresence(b);
+    // A sustained drag gives delayed collision corrections time to surface on the observer.
+    for (let i = 0; i < 32; i++) await dragStep(a, b, point.x + 65 + i * 3, point.y + 40 + Math.sin(i / 3) * 30, 45);
     expect(await b.evaluate(() => window.observerEffects)).toEqual({restores: 0, events: [], toasts: [], sends: []});
     await b.screenshot({path: `test-results/nested-${blockId}.png`});
     await a.mouse.up();

@@ -41,7 +41,8 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
     await a.evaluate(() => window.spriteDuet.vm.stopAll());
 
     // A committed field change must update both the visible block and the VM.
-    await a.waitForTimeout(700);
+    // Wait until the reservation from the drag above has been released, so the change starts a fresh edit.
+    await expect.poll(() => a.evaluate(() => window.spriteDuet.client.locks.length)).toBe(0);
     await a.evaluate(() => {
         const {workspace} = window.spriteDuet;
         const input = workspace.getBlockById('demo-move').getInputTargetBlock('STEPS');
