@@ -46,6 +46,7 @@ On both computers, open `http://<server-lan-ip>:4173` so the invite link points 
 | `PORT` | `4173` | Port to listen on. |
 | `MAX_ROOMS` | `10000` | Maximum number of rooms stored in `data/`. New rooms are refused with HTTP 503 once it is reached. |
 | `ROOMS_PER_ADDRESS` | `30` | Rooms one client address may create within 10 minutes. Further requests get HTTP 429. |
+| `ROOM_RETENTION_DAYS` | unset | Delete rooms whose files have not changed for this many days. Checked at startup and hourly. Unset keeps rooms forever. |
 | `TRUST_PROXY` | unset | Set to `1` behind a reverse proxy so the room limit uses the last `X-Forwarded-For` address instead of the proxy's. |
 
 ## Features
@@ -71,7 +72,7 @@ Anyone with the room link can join. Room files are stored under `data/` on the s
 ## Architecture
 
 - `server/index.mjs` serves files and creates rooms. The WebSocket endpoint checks the browser's origin.
-- `server/rooms.mjs` manages participants, reservations, presence, and the event log. Each room is stored as a snapshot (`<id>.json`, replaced atomically) plus an append-only log (`<id>.log`, one JSON event per line), so saving an edit only appends a line. The log is folded into the snapshot every 500 events and when an idle room is unloaded. Rooms nobody has used for 10 minutes are unloaded from memory and reload from disk on the next visit.
+- `server/rooms.mjs` manages participants, reservations, presence, and the event log. Each room is stored as a snapshot (`<id>.json`, replaced atomically) plus an append-only log (`<id>.log`, one JSON event per line), so saving an edit only appends a line. The log is folded into the snapshot every 500 events and when an idle room is unloaded. Once a room has 200 events since its last project snapshot, the server asks the editing browser for its current project. It accepts the project only if no newer edit exists, and then drops the replaced events, so joining stays fast in long sessions. Each connection may send a burst of 500 messages and then 100 per second; a connection that sends faster is closed, and a real client reconnects and resyncs. Rooms nobody has used for 10 minutes are unloaded from memory and reload from disk on the next visit.
 - `public/app.js` embeds the standalone Scratch editor and provides the room interface.
 - `public/i18n.js` contains the English and German interface text.
 - `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.

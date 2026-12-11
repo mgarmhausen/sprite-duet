@@ -13,6 +13,9 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 - Server limits on room creation: `ROOMS_PER_ADDRESS` per client address within 10 minutes (HTTP 429) and `MAX_ROOMS` in total (HTTP 503). `TRUST_PROXY=1` reads the client address from `X-Forwarded-For`.
 - Content-Security-Policy and Cross-Origin-Opener-Policy headers.
 - Idle rooms are unloaded from memory after 10 minutes.
+- Long sessions are folded into a project snapshot: after 200 events, the server asks the editing browser for its project and drops the events it replaces, so joining replays few events.
+- `ROOM_RETENTION_DAYS` deletes rooms unchanged for that many days. Rooms are kept forever by default.
+- Connections that send messages faster than a burst of 500 and then 100 per second are closed.
 - `patches/` holds SpriteDuet's changes to the Scratch editor. The build applies them with `git apply` instead of a string replacement.
 - The server warns at startup when the editor build or the source archive is missing, and `/source.tar.gz` returns HTTP 503 until the archive is built.
 

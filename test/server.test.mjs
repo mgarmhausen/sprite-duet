@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Rooms} from '../server/rooms.mjs';
-import {createApp, createRateLimiter, missingBuildFiles} from '../server/index.mjs';
+import {Rooms, SNAPSHOT_AFTER} from '../server/rooms.mjs';
+import {WebSocket} from 'ws';
+import {once} from 'node:events';
+import {createApp, createRateLimiter, createTokenBucket, missingBuildFiles} from '../server/index.mjs';
 
 const socket = () => ({readyState: 1, messages: [], send(data) {this.messages.push(JSON.parse(data));}});
 const project = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Sprite1', isStage: false, blocks: {}}]};
@@ -208,4 +210,77 @@ test('missing build output is reported', async t => {
     await mkdir(path.join(directory, 'dist'), {recursive: true});
     await writeFile(path.join(directory, 'dist/source.tar.gz'), '');
     assert.deepEqual(missingBuildFiles(directory), ['dist/editor/scratch-gui-standalone.js']);
+});
+
+const edited = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Sprite1', isStage: false, blocks: {moved: {opcode: 'motion_movesteps'}}}]};
+
+test('the editing client can replace the event history with a project snapshot', async t => {
+    const {rooms, room, first, directory} = await fixture(t);
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    for (let index = 0; index < 3; index++) await rooms.handle(room, first, moveEvent(`op-${index}`));
+    await rooms.handle(room, first, {type: 'snapshot', requestId: 'stale', version: 2, project: edited});
+    await rooms.handle(room, first, {type: 'snapshot', requestId: 'invalid', version: 3, project: {targets: []}});
+    assert.equal(room.events.length, 3);
+    await rooms.handle(room, first, {type: 'snapshot', requestId: 'ok', version: 3, project: edited});
+    const result = id => first.socket.messages.find(message => message.requestId === id).accepted;
+    assert.deepEqual([result('stale'), result('invalid'), result('ok')], [false, false, true]);
+    assert.equal(room.events.length, 0);
+    assert.equal(room.version, 3);
+    await assert.rejects(readFile(path.join(directory, `${room.id}.log`)), {code: 'ENOENT'});
+    const restored = await new Rooms(directory).get(room.id);
+    assert.deepEqual(restored.project, edited);
+    assert.equal(restored.version, 3);
+    // Duplicate detection still recognizes operations folded into the snapshot.
+    await rooms.handle(room, first, moveEvent('op-1'));
+    assert.equal(room.version, 3);
+});
+
+test('a snapshot is refused while the other participant holds a reservation', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, first, moveEvent('op'));
+    await rooms.handle(room, first, {type: 'unlock', target: 'Sprite1'});
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, first, {type: 'snapshot', requestId: 'busy', version: 1, project: edited});
+    assert.equal(first.socket.messages.find(message => message.requestId === 'busy').accepted, false);
+    assert.equal(room.events.length, 1);
+});
+
+test('acknowledgements ask for a snapshot once the history is long', async t => {
+    const {rooms, room, first} = await fixture(t);
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    for (let index = 1; index <= SNAPSHOT_AFTER; index++) await rooms.handle(room, first, moveEvent(`op-${index}`));
+    const acks = first.socket.messages.filter(message => message.type === 'ack');
+    assert.equal(acks.at(-2).snapshot, false);
+    assert.equal(acks.at(-1).snapshot, true);
+});
+
+test('rooms unchanged for the retention period are deleted, loaded rooms are kept', async t => {
+    const {rooms, room, directory} = await fixture(t);
+    const old = await rooms.create();
+    rooms.rooms.delete(old.id);
+    const longAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    for (const id of [room.id, old.id]) await utimes(path.join(directory, `${id}.json`), longAgo, longAgo);
+    const before = await rooms.count();
+    assert.deepEqual(await rooms.deleteExpired(30 * 24 * 60 * 60 * 1000), [old.id]);
+    assert.equal(await rooms.get(old.id), null);
+    assert.ok(await rooms.get(room.id));
+    assert.equal(await rooms.count(), before - 1);
+});
+
+test('the token bucket allows bursts and then a steady rate', () => {
+    const bucket = createTokenBucket({capacity: 2, perSecond: 10}, 0);
+    assert.deepEqual([bucket.take(0), bucket.take(0), bucket.take(0)], [true, true, false]);
+    assert.equal(bucket.take(100), true);
+    assert.equal(bucket.take(100), false);
+});
+
+test('a connection that floods messages is closed', async t => {
+    const base = await listen(t, {messageRate: {capacity: 20, perSecond: 1}});
+    const {id} = await (await fetch(`${base}/api/rooms`, {method: 'POST'})).json();
+    const socket = new WebSocket(`${base.replace('http', 'ws')}/live?room=${id}&name=Flood`);
+    await once(socket, 'open');
+    for (let index = 0; index < 50; index++) socket.send(JSON.stringify({type: 'sync', requestId: String(index)}));
+    const [code] = await once(socket, 'close');
+    assert.equal(code, 1008);
 });
