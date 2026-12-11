@@ -9,6 +9,9 @@ export default defineConfig({
     expect: {timeout: 15000},
     fullyParallel: false,
     workers: 1,
+    // Multi-browser timing can occasionally be off on shared CI runners; one retry keeps a single slow run from failing CI.
+    retries: process.env.CI ? 1 : 0,
+    forbidOnly: !!process.env.CI,
     use: {
         baseURL,
         channel: 'chrome',
@@ -17,13 +20,14 @@ export default defineConfig({
         screenshot: 'only-on-failure',
         trace: 'retain-on-failure'
     },
-    reporter: 'list',
+    reporter: process.env.CI ? [['list'], ['github']] : 'list',
     webServer: {
         command: 'node server/index.mjs',
         url: `${baseURL}/api/health`,
         // Every test creates rooms from the same address, so lift the per-address limit.
         env: {PORT: port, ROOMS_PER_ADDRESS: '10000'},
-        reuseExistingServer: true,
+        // Locally, reuse a running dev server. In CI, always test the checked-out code.
+        reuseExistingServer: !process.env.CI,
         timeout: 15000
     }
 });

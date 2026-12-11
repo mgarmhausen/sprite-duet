@@ -108,7 +108,7 @@ npm run test:browser
 
 Server tests cover room limits, edit reservations, persistence, duplicate operations, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
 
-The browser suite uses a running server on port 4173 or starts one if needed. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
+The browser suite uses a running server on port 4173 or starts one if needed. In CI (`CI` set), it always starts its own server and retries a failed test once. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
 
 ## Contributing
 

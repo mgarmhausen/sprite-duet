@@ -7,7 +7,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 ### Added
 
 - Contributing guide, security policy, code of conduct, and issue and pull request templates.
-- GitHub Actions CI that runs ESLint and the server tests.
+- GitHub Actions CI that runs ESLint, the server tests, and the browser tests. The browser job caches the Scratch editor build.
 - ESLint configuration and `npm run lint`.
 - `.editorconfig`.
 - Server limits on room creation: `ROOMS_PER_ADDRESS` per client address within 10 minutes (HTTP 429) and `MAX_ROOMS` in total (HTTP 503). `TRUST_PROXY=1` reads the client address from `X-Forwarded-For`.

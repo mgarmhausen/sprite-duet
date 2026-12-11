@@ -6,7 +6,7 @@
 
 - [ ] `npm run lint`
 - [ ] `npm test`
-- [ ] `npm run test:browser` (for changes to the client or collaboration behavior)
+- [ ] `npm run test:browser` (also runs in CI)
 
 ## Checklist
 

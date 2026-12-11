@@ -40,7 +40,7 @@ npm test
 npm run test:browser   # needs the built editor from `npm run setup`
 ```
 
-CI runs `npm run lint` and `npm test` on every pull request.
+CI runs `npm run lint`, `npm test`, and `npm run test:browser` on every pull request. The browser job caches the built Scratch editor and rebuilds it only when `scripts/editor.mjs`, the build scripts, or `patches/` change. If it fails, the Playwright screenshots and traces are attached to the run as `playwright-results`.
 
 ## Code style
 
