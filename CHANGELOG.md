@@ -21,12 +21,15 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 - Concurrent retries of the same edit are stored once.
 - Malformed URLs return 400, and unsupported methods return 405.
 - Server error replies carry only a code, which the client translates.
+- Remaining German text outside the translations is now English: the default nickname (`Guest`), the source-archive build message, and the test data.
+- Browser tests run in English by default and read their UI labels from `public/i18n.js` through a shared helper (`test/browser/helpers.js`). The language-switching test still covers German.
 - `public/style.css` is now formatted for readability.
 - `package.json` declares the required Node.js version and repository metadata.
 
 ### Removed
 
 - The internal German research memo `REPOSITORY-PRUEFUNG.md`.
+- Fallback to the legacy `blockfreunde-name` session key.
 
 ## 0.1.0
 

@@ -1,33 +1,17 @@
 import {test, expect} from '@playwright/test';
 import {WebSocket} from 'ws';
 import {once} from 'node:events';
-
-async function join(browser, path, name, viewport = {width: 1440, height: 1000}) {
-    const context = await browser.newContext({viewport, locale: 'de-DE', acceptDownloads: true});
-    const page = await context.newPage();
-    page.on('pageerror', error => console.log(`[${name}] PAGE ERROR: ${error.message}`));
-    page.on('console', message => {if (message.type() === 'error') console.log(`[${name}] ${message.text().slice(0, 350)}`);});
-    // Record Content-Security-Policy violations so a test can assert that the editor works under the server's policy.
-    await page.addInitScript(() => {
-        window.cspViolations = [];
-        document.addEventListener('securitypolicyviolation', event => window.cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
-    });
-    await page.goto(path);
-    await page.getByLabel('Dein Spitzname').fill(name);
-    await page.getByRole('button', {name: 'Ab ins Projekt'}).click();
-    await expect.poll(() => page.evaluate(() => !!window.spriteDuet?.client?.ready), {timeout: 45000}).toBe(true);
-    return {page, context};
-}
+import {join, rejoin} from './helpers.js';
 
 test('two browsers share real Scratch blocks, live cursor, ghost, reload and export', async ({browser, request}) => {
     const response = await request.post('/api/rooms');
     const room = await response.json();
-    const alice = await join(browser, room.path, 'Pixelpilot');
-    const bob = await join(browser, room.path, 'Blockforscher', {width: 1280, height: 900});
+    const alice = await join(browser, room.path, 'PixelPilot');
+    const bob = await join(browser, room.path, 'BlockExplorer', {viewport: {width: 1280, height: 900}});
     const a = alice.page;
     const b = bob.page;
-    await expect(a.locator('#participants')).toContainText('Blockforscher');
-    await expect(b.locator('#participants')).toContainText('Pixelpilot');
+    await expect(a.locator('#participants')).toContainText('BlockExplorer');
+    await expect(b.locator('#participants')).toContainText('PixelPilot');
     await expect.poll(() => a.evaluate(() => !!window.spriteDuet.workspace.getBlockById('demo-flag'))).toBe(true);
     await expect.poll(() => b.evaluate(() => !!window.spriteDuet.workspace.getBlockById('demo-flag'))).toBe(true);
     const point = await a.evaluate(() => {
@@ -36,7 +20,7 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
     });
     await a.mouse.move(point.x, point.y);
     await expect(b.locator('.remote-pointer')).toBeVisible();
-    await expect(b.locator('.pointer-name')).toHaveText('Pixelpilot');
+    await expect(b.locator('.pointer-name')).toHaveText('PixelPilot');
     await a.mouse.down();
     await a.mouse.move(point.x + 90, point.y + 70, {steps: 12});
     await expect(b.locator('.remote-ghost')).toBeVisible();
@@ -51,7 +35,7 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
         const second = await b.evaluate(() => window.spriteDuet.workspace.getBlockById('demo-flag').getRelativeToSurfaceXY());
         return Math.abs(first.x - second.x) + Math.abs(first.y - second.y);
     }).toBeLessThan(2);
-    await expect(a.locator('#save-status')).toContainText('Gespeichert');
+    await expect(a.locator('#save-status')).toContainText('Saved');
     await a.locator('button[class*="green-flag_green-flag-button"]').click();
     await expect.poll(() => a.evaluate(() => window.spriteDuet.vm.runtime.threads.some(thread => !thread.isKilled))).toBe(true);
     await a.evaluate(() => window.spriteDuet.vm.stopAll());
@@ -70,8 +54,7 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
         return String(vm.editingTarget.blocks.getBlock(id).fields.NUM.value);
     })).toBe('25');
     await b.reload();
-    await b.getByRole('button', {name: 'Ab ins Projekt'}).click();
-    await expect.poll(() => b.evaluate(() => !!window.spriteDuet?.client?.ready), {timeout: 45000}).toBe(true);
+    await rejoin(b);
     await expect.poll(() => b.evaluate(() => window.spriteDuet.workspace.getBlockById('demo-move').getInputTargetBlock('STEPS').getFieldValue('NUM'))).toBe('25');
 
     const downloadReady = b.waitForEvent('download');
@@ -88,16 +71,17 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
 test('landing page is usable on a narrow screen', async ({page}) => {
     await page.setViewportSize({width: 390, height: 844});
     await page.goto('/');
-    await expect(page.getByRole('heading', {name: /Du hast eine Idee/})).toBeVisible();
-    await expect(page.getByRole('button', {name: /Gemeinsames Projekt starten/})).toBeVisible();
+    await expect(page.getByRole('heading', {name: /You have an idea/})).toBeVisible();
+    await expect(page.getByRole('button', {name: /Start a shared project/})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({path: 'test-results/landing-mobile.png', fullPage: true});
 });
 
 test('source download is available and cross-origin room creation is rejected', async ({request, baseURL}) => {
-    const source = await request.get('/source?lang=de');
+    const source = await request.get('/source');
     expect(source.status()).toBe(200);
-    expect(await source.text()).toContain('Vollständigen Quellcode');
+    expect(await source.text()).toContain('Download the complete source code');
+    expect(await (await request.get('/source?lang=de')).text()).toContain('Vollständigen Quellcode');
     const archive = await request.get('/source.tar.gz');
     expect(archive.status()).toBe(200);
     expect((await archive.body()).subarray(0, 2).toString('hex')).toBe('1f8b');
@@ -116,7 +100,7 @@ test('source download is available and cross-origin room creation is rejected', 
 
 test('each participant can choose a language and keep their room and saved edits', async ({browser, request}) => {
     const {path} = await (await request.post('/api/rooms')).json();
-    const {page: german, context: germanContext} = await join(browser, path, 'Mila');
+    const {page: german, context: germanContext} = await join(browser, path, 'Mila', {locale: 'de-DE'});
     const englishContext = await browser.newContext({locale: 'fr-FR'});
     const english = await englishContext.newPage();
     await english.goto(path);
@@ -151,7 +135,7 @@ test('each participant can choose a language and keep their room and saved edits
 test('new blocks from the palette, zoom, reverse editing and reconnect preserve the shared project', async ({browser, request}) => {
     const room = await (await request.post('/api/rooms')).json();
     const alice = await join(browser, room.path, 'Mila');
-    const bob = await join(browser, room.path, 'Finn', {width: 1280, height: 900});
+    const bob = await join(browser, room.path, 'Finn', {viewport: {width: 1280, height: 900}});
     const a = alice.page;
     const b = bob.page;
     await b.evaluate(() => {const w = window.spriteDuet.workspace; w.setScale(.65); w.scroll(-35, -20);});

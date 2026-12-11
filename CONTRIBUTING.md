@@ -38,6 +38,7 @@ CI runs `npm run lint` and `npm test` on every pull request.
 - `npm run lint` uses ESLint. `npm run lint:fix` fixes what it can automatically.
 - Keep user-facing text in [`public/i18n.js`](public/i18n.js) and add both the English and the German string.
 - Write code, comments, commit messages, and documentation in English.
+- Browser tests run with an English locale. Look up interface text with `text(locale, key)` from [`test/browser/helpers.js`](test/browser/helpers.js) instead of hardcoding it.
 
 ## Pull requests
 

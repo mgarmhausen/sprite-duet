@@ -62,7 +62,7 @@ if (!room) {
     const dialog = $('#join-dialog');
     const resume = sessionStorage.getItem(resumeKey) === room;
     sessionStorage.removeItem(resumeKey);
-    const savedName = sessionStorage.getItem(nicknameKey) || sessionStorage.getItem('blockfreunde-name');
+    const savedName = sessionStorage.getItem(nicknameKey);
     const inviteName = new URL(location.href).searchParams.get('name');
     $('#nickname').value = (resume ? savedName : inviteName || savedName) || '';
     if (resume && $('#nickname').value.trim()) startJoining($('#nickname').value.trim());

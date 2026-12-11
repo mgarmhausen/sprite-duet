@@ -1,19 +1,10 @@
 import {test, expect} from '@playwright/test';
-
-async function join(browser, path, name) {
-    const context = await browser.newContext({locale: 'de-DE', viewport: {width: 1440, height: 1000}});
-    const page = await context.newPage();
-    await page.goto(path);
-    await page.getByLabel('Dein Spitzname').fill(name);
-    await page.getByRole('button', {name: 'Ab ins Projekt'}).click();
-    await expect.poll(() => page.evaluate(() => !!window.spriteDuet?.client?.ready), {timeout: 45000}).toBe(true);
-    return {context, page};
-}
+import {join, rejoin} from './helpers.js';
 
 test('drag previews stay stable and move between network updates', async ({browser, request}) => {
     const room = await (await request.post('/api/rooms')).json();
     const source = await join(browser, room.path, 'Sender');
-    const observer = await join(browser, room.path, 'Beobachter');
+    const observer = await join(browser, room.path, 'Observer');
     const a = source.page;
     const b = observer.page;
     const point = await a.evaluate(() => {
@@ -66,7 +57,7 @@ test('drag previews stay stable and move between network updates', async ({brows
 for (const blockId of ['demo-turn', 'demo-move', 'demo-loop']) test(`extracting ${blockId} preserves nested connections without reset loops`, async ({browser, request}) => {
     const room = await (await request.post('/api/rooms')).json();
     const source = await join(browser, room.path, 'Sender');
-    const observer = await join(browser, room.path, 'Beobachter');
+    const observer = await join(browser, room.path, 'Observer');
     const a = source.page;
     const b = observer.page;
     await b.evaluate(() => {
@@ -126,8 +117,7 @@ for (const blockId of ['demo-turn', 'demo-move', 'demo-loop']) test(`extracting 
     await expect.poll(() => b.evaluate(() => window.spriteDuet.client.locks.length)).toBe(0);
     await expect.poll(() => a.evaluate(connections)).toEqual(await b.evaluate(connections));
     await b.reload();
-    await b.getByRole('button', {name: 'Ab ins Projekt'}).click();
-    await expect.poll(() => b.evaluate(() => !!window.spriteDuet?.client?.ready), {timeout: 45000}).toBe(true);
+    await rejoin(b);
     await expect.poll(() => b.evaluate(connections)).toEqual(await a.evaluate(connections));
     await expect.poll(async () => {
         const x = id => window.spriteDuet.workspace.getBlockById(id).getRelativeToSurfaceXY().x;

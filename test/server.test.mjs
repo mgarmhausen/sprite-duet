@@ -7,7 +7,7 @@ import {Rooms} from '../server/rooms.mjs';
 import {createApp, createRateLimiter} from '../server/index.mjs';
 
 const socket = () => ({readyState: 1, messages: [], send(data) {this.messages.push(JSON.parse(data));}});
-const project = {targets: [{name: 'Bühne', isStage: true, blocks: {}}, {name: 'Figur1', isStage: false, blocks: {}}]};
+const project = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Sprite1', isStage: false, blocks: {}}]};
 async function fixture(t) {
     const directory = await mkdtemp(path.join(tmpdir(), 'sprite-duet-'));
     t.after(() => rm(directory, {recursive: true, force: true}));
@@ -29,20 +29,20 @@ test('rooms have unguessable IDs, a two-person limit and separate participant co
 
 test('a target reservation rejects another editor and disconnect releases it', async t => {
     const {rooms, room, first, second} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
-    await rooms.handle(room, second, {type: 'lock', target: 'Figur1', requestId: 'other'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1', requestId: 'other'});
     assert.equal(second.socket.messages.find(message => message.requestId === 'other').granted, false);
-    await rooms.handle(room, second, {type: 'event', target: 'Figur1', operationId: 'forbidden', event: {type: 'move'}});
+    await rooms.handle(room, second, {type: 'event', target: 'Sprite1', operationId: 'forbidden', event: {type: 'move'}});
     assert.equal(room.events.length, 0);
     rooms.detach(room, first);
-    await rooms.handle(room, second, {type: 'lock', target: 'Figur1', requestId: 'again'});
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1', requestId: 'again'});
     assert.equal(second.socket.messages.find(message => message.requestId === 'again').granted, true);
 });
 
 test('acknowledged events survive a fresh server instance and retries are idempotent', async t => {
     const {rooms, room, first, second, directory} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
-    const message = {type: 'event', target: 'Figur1', operationId: 'unique-op', event: {type: 'move', blockId: 'block', newCoordinate: {x: 10, y: 20}}};
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    const message = {type: 'event', target: 'Sprite1', operationId: 'unique-op', event: {type: 'move', blockId: 'block', newCoordinate: {x: 10, y: 20}}};
     await rooms.handle(room, first, message);
     await rooms.handle(room, first, message);
     assert.equal(room.events.length, 1);
@@ -57,7 +57,7 @@ test('cursor updates bypass project history and cannot leak into another room', 
     const {rooms, room, first, second} = await fixture(t);
     const otherRoom = await rooms.create();
     const outsider = rooms.attach(otherRoom, socket(), 'Outsider');
-    const presence = {target: 'Figur1', x: 10, y: 20, scale: 1, scrollX: 0, scrollY: 0, drag: null};
+    const presence = {target: 'Sprite1', x: 10, y: 20, scale: 1, scrollX: 0, scrollY: 0, drag: null};
     await rooms.handle(room, first, {type: 'presence', presence});
     assert.equal(second.socket.messages.at(-1).type, 'presence');
     assert.equal(outsider.socket.messages.length, 0);
@@ -69,19 +69,19 @@ test('cursor updates bypass project history and cannot leak into another room', 
 
 test('expired reservations clear drag presence and permit another editor', async t => {
     const {rooms, room, first, second} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
     rooms.expire(room, Date.now() + 10000);
     assert.equal(room.locks.size, 0);
     assert.ok(second.socket.messages.some(message => message.type === 'presence' && message.presence === null));
-    await rooms.handle(room, second, {type: 'lock', target: 'Figur1', requestId: 'new'});
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1', requestId: 'new'});
     assert.equal(second.socket.messages.find(message => message.requestId === 'new').granted, true);
 });
 
-const moveEvent = operationId => ({type: 'event', target: 'Figur1', operationId, event: {type: 'move', blockId: 'block', newCoordinate: {x: 1, y: 2}}});
+const moveEvent = operationId => ({type: 'event', target: 'Sprite1', operationId, event: {type: 'move', blockId: 'block', newCoordinate: {x: 1, y: 2}}});
 
 test('events are appended to a log, survive a restart, and fold into the snapshot', async t => {
     const {rooms, room, first, directory} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
     for (let index = 0; index < 3; index++) await rooms.handle(room, first, moveEvent(`op-${index}`));
     const log = await readFile(path.join(directory, `${room.id}.log`), 'utf8');
     assert.equal(log.trim().split('\n').length, 3);
@@ -99,7 +99,7 @@ test('events are appended to a log, survive a restart, and fold into the snapsho
 
 test('a log entry already folded into the snapshot is not applied twice', async t => {
     const {rooms, room, first, directory} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
     await rooms.handle(room, first, moveEvent('op-1'));
     const log = await readFile(path.join(directory, `${room.id}.log`), 'utf8');
     await rooms.snapshot(room);
@@ -111,7 +111,7 @@ test('a log entry already folded into the snapshot is not applied twice', async 
 
 test('concurrent retries of one operation are stored once', async t => {
     const {rooms, room, first} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
     await Promise.all([rooms.handle(room, first, moveEvent('same')), rooms.handle(room, first, moveEvent('same'))]);
     assert.equal(room.events.length, 1);
     assert.equal(first.socket.messages.filter(message => message.type === 'ack' && message.version === 1).length, 2);
@@ -119,7 +119,7 @@ test('concurrent retries of one operation are stored once', async t => {
 
 test('idle rooms are unloaded from memory and reload from disk', async t => {
     const {rooms, room, first, second} = await fixture(t);
-    await rooms.handle(room, first, {type: 'lock', target: 'Figur1'});
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
     await rooms.handle(room, first, moveEvent('kept'));
     await rooms.evictIdle(Date.now() + rooms.idleMs + 1);
     assert.ok(rooms.rooms.has(room.id), 'rooms with participants stay loaded');
@@ -145,13 +145,13 @@ test('invalid projects, events and presence data are rejected', async t => {
         assert.equal(room.project, null);
     }
     await rooms.handle(room, client, {type: 'init', project});
-    await rooms.handle(room, client, {type: 'lock', target: 'Figur1'});
-    await rooms.handle(room, client, {type: 'event', target: 'Figur1', operationId: 'big', requestId: 'big', event: {type: 'create', xml: 'x'.repeat(300 * 1024)}});
-    await rooms.handle(room, client, {type: 'event', target: 'Figur1', operationId: 'odd', requestId: 'odd', event: {type: 'ui'}});
-    await rooms.handle(room, client, {type: 'event', target: 'Figur1', requestId: 'noid', event: {type: 'move'}});
+    await rooms.handle(room, client, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, client, {type: 'event', target: 'Sprite1', operationId: 'big', requestId: 'big', event: {type: 'create', xml: 'x'.repeat(300 * 1024)}});
+    await rooms.handle(room, client, {type: 'event', target: 'Sprite1', operationId: 'odd', requestId: 'odd', event: {type: 'ui'}});
+    await rooms.handle(room, client, {type: 'event', target: 'Sprite1', requestId: 'noid', event: {type: 'move'}});
     assert.equal(room.events.length, 0);
     for (const requestId of ['big', 'odd', 'noid']) assert.equal(client.socket.messages.find(message => message.requestId === requestId).code, 'unsupportedEdit');
-    const presence = {target: 'Figur1', x: 1, y: 2, scale: 1, scrollX: 0, scrollY: 0, drag: {id: 'b', svg: '<g/>', x: 3, y: 4, extra: 'dropped'}, extra: true};
+    const presence = {target: 'Sprite1', x: 1, y: 2, scale: 1, scrollX: 0, scrollY: 0, drag: {id: 'b', svg: '<g/>', x: 3, y: 4, extra: 'dropped'}, extra: true};
     await rooms.handle(room, client, {type: 'presence', presence});
     const forwarded = peer.socket.messages.at(-1).presence;
     assert.deepEqual(forwarded.drag, {id: 'b', svg: '<g/>', x: 3, y: 4});

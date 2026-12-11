@@ -189,7 +189,7 @@ export class Rooms {
         if (this.rooms.get(room.id) !== room) return undefined;
         if (room.clients.size >= 2) return null;
         const used = new Set([...room.clients.values()].map(client => client.color));
-        const client = {id: randomUUID(), socket, name: String(name || 'Gast').trim().slice(0, 24) || 'Gast', color: COLORS.find(color => !used.has(color)), lastPresence: 0};
+        const client = {id: randomUUID(), socket, name: String(name || 'Guest').trim().slice(0, 24) || 'Guest', color: COLORS.find(color => !used.has(color)), lastPresence: 0};
         room.clients.set(client.id, client);
         room.lastActive = Date.now();
         return client;
