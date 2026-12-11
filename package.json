@@ -1,14 +1,28 @@
 {
   "name": "sprite-duet",
   "version": "0.1.0",
+  "description": "A live coding playground for two, built on the open-source Scratch editor.",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mgarmhausen/sprite-duet.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mgarmhausen/sprite-duet/issues"
+  },
+  "homepage": "https://github.com/mgarmhausen/sprite-duet#readme",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "build": "node scripts/build-editor.mjs",
     "source": "node scripts/package-source.mjs",
     "start": "node server/index.mjs",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
     "test": "node --test test/server.test.mjs",
     "test:browser": "playwright test"
   },
@@ -16,6 +30,9 @@
     "ws": "^8.18.3"
   },
   "devDependencies": {
-    "@playwright/test": "^1.56.1"
+    "@eslint/js": "^9.39.5",
+    "@playwright/test": "^1.56.1",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
   }
 }
