@@ -12,5 +12,5 @@ await tar.c({
     file: path.join(root, 'dist/source.tar.gz'),
     cwd: root,
     filter: name => !/(^|\/)(node_modules|\.git|dist|data|test-results|playwright-report)(\/|$)/.test(name.replaceAll('\\', '/'))
-}, ['package.json', 'package-lock.json', 'LICENSE', 'README.md', 'public', 'scripts', 'server', 'test', 'playwright.config.js', 'research/scratch-editor']);
+}, ['package.json', 'package-lock.json', 'LICENSE', 'README.md', 'public', 'scripts', 'server', 'test', 'playwright.config.js', 'eslint.config.js', 'research/scratch-editor']);
 console.log('Quellcode inklusive des angepassten Scratch-Editors: dist/source.tar.gz');
