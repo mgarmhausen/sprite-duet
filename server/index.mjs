@@ -13,14 +13,15 @@ const ROOM_PATH = new RegExp(`^/room/${ROOM_ID.source.slice(1, -1)}$`);
 // The Scratch editor sets inline styles and loads costumes and sounds as data: and blob: URLs.
 // Its project validation (ajv, via scratch-parser) compiles schemas with `new Function`, which needs 'unsafe-eval'.
 // Inline and third-party scripts stay blocked.
+// The sprite library shows thumbnails from, and loads costumes and sounds from, Scratch's public asset service.
 const CSP = [
     "default-src 'self'",
     "script-src 'self' 'unsafe-eval'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://cdn.assets.scratch.mit.edu",
     "media-src 'self' data: blob:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    "connect-src 'self' https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu",
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",

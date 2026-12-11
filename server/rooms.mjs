@@ -7,7 +7,13 @@ const EVENT_TYPES = new Set(['create', 'delete', 'move', 'change', 'var_create',
 export const ROOM_ID = /^[a-zA-Z0-9_-]{24}$/;
 const LOCK_MS = 8000;
 const MAX_EVENT_BYTES = 256 * 1024;
+// Adding a sprite sends its whole serialized definition, which can be larger than a block event.
+const MAX_OPERATION_BYTES = 768 * 1024;
 const MAX_TARGET_NAME = 100;
+const MAX_TARGETS = 50;
+// Names Scratch reserves for menus such as "go to mouse-pointer"; a sprite with one of them would be unreachable.
+const RESERVED_NAMES = new Set(['_mouse_', '_stage_', '_edge_', '_myself_', '_random_']);
+const ROTATION_STYLES = new Set(['all around', 'left-right', "don't rotate"]);
 const MAX_SVG_LENGTH = 150000;
 // Fold the append-only log back into the snapshot once it gets this long.
 const COMPACT_AFTER = 500;
@@ -22,7 +28,7 @@ const validName = name => typeof name === 'string' && name.length > 0 && name.le
 export function validProject(project) {
     if (!isObject(project) || !Array.isArray(project.targets)) return false;
     const {targets} = project;
-    if (targets.length < 1 || targets.length > 2) return false;
+    if (targets.length < 1 || targets.length > MAX_TARGETS) return false;
     if (!targets.every(target => isObject(target) && validName(target.name) && isObject(target.blocks))) return false;
     if (new Set(targets.map(target => target.name)).size !== targets.length) return false;
     return targets.filter(target => target.isStage === true).length <= 1;
@@ -31,6 +37,67 @@ export function validProject(project) {
 function validEvent(event) {
     if (!isObject(event) || !EVENT_TYPES.has(event.type)) return false;
     return Buffer.byteLength(JSON.stringify(event)) <= MAX_EVENT_BYTES;
+}
+
+/** The project's targets by name, in the order the project lists them. */
+function targetsOf(project) {
+    return new Map((project?.targets || []).map(target => [target.name, {isStage: target.isStage === true}]));
+}
+
+/** Updates the server's target list for a sprite operation. Block edits and other operations leave it unchanged. */
+function applyToTargets(targets, operation) {
+    if (operation.type === 'sprite-add') targets.set(operation.sprite.name, {isStage: false});
+    else if (operation.type === 'sprite-delete') targets.delete(operation.target);
+    else if (operation.type === 'sprite-rename') {
+        targets.delete(operation.target);
+        targets.set(operation.name, {isStage: false});
+    }
+}
+
+const isSprite = (targets, name) => typeof name === 'string' && targets.get(name)?.isStage === false;
+const freeName = (targets, name) => validName(name) && !targets.has(name) && !RESERVED_NAMES.has(name);
+const validVariable = variable => isObject(variable) && typeof variable.id === 'string' && typeof variable.name === 'string' && typeof variable.type === 'string';
+
+function validSpriteInfo(info) {
+    if (!isObject(info)) return false;
+    return Object.entries(info).every(([key, value]) => {
+        if (['x', 'y', 'direction', 'size'].includes(key)) return Number.isFinite(value);
+        if (['visible', 'draggable'].includes(key)) return typeof value === 'boolean';
+        if (key === 'rotationStyle') return ROTATION_STYLES.has(value);
+        return false;
+    });
+}
+
+/**
+ * Checks a sprite operation against the room's current targets.
+ * Returns `{lock}` naming the sprite the client must have reserved (or null), or `{error}` with a client error code.
+ */
+function checkOperation(room, operation) {
+    if (!isObject(operation) || Buffer.byteLength(JSON.stringify(operation)) > MAX_OPERATION_BYTES) return {error: 'unsupportedEdit'};
+    const {targets} = room;
+    const {type, target} = operation;
+    if (type === 'sprite-add') {
+        const {sprite} = operation;
+        const valid = isObject(sprite) && sprite.isStage !== true && freeName(targets, sprite.name) && isObject(sprite.blocks) &&
+            Array.isArray(sprite.costumes) && sprite.costumes.length > 0 && Array.isArray(sprite.sounds);
+        if (!valid) return {error: 'invalidSprite'};
+        if (targets.size >= MAX_TARGETS) return {error: 'tooManySprites'};
+        return {lock: null};
+    }
+    if (type === 'blocks-share') {
+        // Blocks can be dropped on any sprite or on the stage.
+        if (!targets.has(target)) return {error: 'invalidSprite'};
+        const {blocks, variables} = operation;
+        const valid = Array.isArray(blocks) && blocks.length > 0 && blocks.length <= 5000 && blocks.every(block => isObject(block) && typeof block.id === 'string') &&
+            isObject(variables) && ['target', 'stage'].every(key => Array.isArray(variables[key]) && variables[key].every(validVariable));
+        return valid ? {lock: target} : {error: 'unsupportedEdit'};
+    }
+    if (!isSprite(targets, target)) return {error: 'invalidSprite'};
+    if (type === 'sprite-delete') return {lock: target};
+    if (type === 'sprite-rename') return freeName(targets, operation.name) ? {lock: target} : {error: 'invalidSprite'};
+    if (type === 'sprite-reorder') return Number.isInteger(operation.index) && operation.index >= 1 && operation.index < targets.size ? {lock: null} : {error: 'unsupportedEdit'};
+    if (type === 'sprite-info') return validSpriteInfo(operation.info) ? {lock: null} : {error: 'unsupportedEdit'};
+    return {error: 'unsupportedEdit'};
 }
 
 function cleanPresence(p) {
@@ -86,7 +153,14 @@ export class Rooms {
     hydrate(stored) {
         const room = {...stored, clients: new Map(), locks: new Map(), operations: new Map(), inflight: new Map(), logged: 0, issued: stored.version, lastActive: Date.now()};
         for (const item of room.events) room.operations.set(item.operationId, item.version);
+        this.rebuildTargets(room);
         return room;
+    }
+
+    /** Recomputes the room's target list from its project and the operations recorded since. */
+    rebuildTargets(room) {
+        room.targets = targetsOf(room.project);
+        for (const item of room.events) if (item.operation) applyToTargets(room.targets, item.operation);
     }
 
     async get(id) {
@@ -129,6 +203,7 @@ export class Rooms {
             if (item.version <= room.version) return;
             room.events.push(item);
             this.remember(room, item);
+            if (item.operation) applyToTargets(room.targets, item.operation);
             room.version = item.version;
             room.logged++;
         });
@@ -269,6 +344,69 @@ export class Rooms {
         if (changed) this.broadcast(room, {type: 'locks', locks: this.locks(room)});
     }
 
+    /** Stores a block event or a sprite operation, then confirms it to the sender and forwards it to the other participant. */
+    async record(room, client, message, reply) {
+        const {operationId} = message;
+        if (typeof operationId !== 'string' || !operationId || operationId.length > 100) return reply({type: 'rejected', code: 'unsupportedEdit'});
+        // A retry of an operation that is still being written waits for that write instead of storing it twice.
+        // Await only when needed: any await here would let a concurrent retry slip past these checks.
+        const pending = room.inflight.get(operationId);
+        if (pending) await pending.catch(() => {});
+        if (room.operations.has(operationId)) return reply({type: 'ack', version: room.operations.get(operationId), operationId});
+        const owns = target => {
+            const lock = room.locks.get(target);
+            return !!lock && lock.owner === client.id && lock.until >= Date.now();
+        };
+        let item;
+        let lockTarget;
+        if (message.type === 'event') {
+            const {event, target} = message;
+            // Locks only exist for targets in the project, so this also validates the target.
+            if (!owns(target)) return reply({type: 'rejected', code: 'busy'});
+            if (!validEvent(event)) return reply({type: 'rejected', code: 'unsupportedEdit'});
+            lockTarget = target;
+            item = {target, event};
+        } else {
+            const {operation} = message;
+            const check = checkOperation(room, operation);
+            if (check.error) return reply({type: 'rejected', code: check.error});
+            if (check.lock && !owns(check.lock)) return reply({type: 'rejected', code: 'busy'});
+            lockTarget = check.lock;
+            item = {operation};
+        }
+        // Versions are issued synchronously so concurrent writes never share one. A failed write leaves a gap, which is harmless.
+        Object.assign(item, {operationId, actor: client.id, version: ++room.issued});
+        // Apply sprite operations to the target list right away, so the next message is checked against them.
+        if (item.operation) this.applyLocks(room, item.operation);
+        if (item.operation) applyToTargets(room.targets, item.operation);
+        const write = this.append(room, item);
+        room.inflight.set(operationId, write);
+        try {
+            await write;
+        } catch (error) {
+            console.error('Could not persist room event', room.id, error);
+            this.rebuildTargets(room);
+            reply({type: 'error', code: 'saveFailed'});
+            return;
+        } finally {
+            room.inflight.delete(operationId);
+        }
+        const lock = lockTarget && room.locks.get(item.operation?.type === 'sprite-rename' ? item.operation.name : lockTarget);
+        if (lock) lock.until = Date.now() + LOCK_MS;
+        this.broadcast(room, {type: 'event', ...item}, client.id);
+        reply({type: 'ack', version: item.version, operationId, snapshot: room.events.length >= SNAPSHOT_AFTER});
+        if (room.logged >= COMPACT_AFTER) this.snapshot(room).catch(error => console.error('Could not compact room log', room.id, error));
+    }
+
+    /** A deleted sprite loses its reservation, and a renamed one keeps it under the new name. */
+    applyLocks(room, operation) {
+        const lock = room.locks.get(operation.target);
+        if (!lock || !['sprite-delete', 'sprite-rename'].includes(operation.type)) return;
+        room.locks.delete(operation.target);
+        if (operation.type === 'sprite-rename') room.locks.set(operation.name, lock);
+        this.broadcast(room, {type: 'locks', locks: this.locks(room)});
+    }
+
     async handle(room, client, message) {
         if (!message || typeof message.type !== 'string') return;
         room.lastActive = Date.now();
@@ -276,6 +414,7 @@ export class Rooms {
         if (message.type === 'init') {
             if (!room.project && validProject(message.project)) {
                 room.project = message.project;
+                this.rebuildTargets(room);
                 await this.snapshot(room);
             }
             reply({type: 'state', project: room.project, events: room.events, version: room.version});
@@ -286,6 +425,7 @@ export class Rooms {
             if (!current || othersEditing || !validProject(message.project)) return reply({type: 'snapshot-result', accepted: false});
             room.project = message.project;
             room.events = [];
+            this.rebuildTargets(room);
             await this.snapshot(room);
             reply({type: 'snapshot-result', accepted: true});
         } else if (message.type === 'sync') {
@@ -293,7 +433,7 @@ export class Rooms {
         } else if (message.type === 'lock') {
             this.expire(room);
             const target = message.target;
-            if (typeof target !== 'string' || !room.project?.targets.some(item => item.name === target)) return reply({type: 'error', code: 'invalidSprite'});
+            if (typeof target !== 'string' || !room.targets.has(target)) return reply({type: 'error', code: 'invalidSprite'});
             const lock = room.locks.get(target);
             const granted = !lock || lock.owner === client.id;
             if (granted) room.locks.set(target, {owner: client.id, until: Date.now() + LOCK_MS});
@@ -301,35 +441,8 @@ export class Rooms {
             this.broadcast(room, {type: 'locks', locks: this.locks(room)});
         } else if (message.type === 'unlock') {
             this.release(room, client, message.target);
-        } else if (message.type === 'event') {
-            const {event, target, operationId} = message;
-            if (typeof operationId !== 'string' || !operationId || operationId.length > 100) return reply({type: 'rejected', code: 'unsupportedEdit'});
-            // A retry of an operation that is still being written waits for that write instead of storing it twice.
-            // Await only when needed: any await here would let a concurrent retry slip past these checks.
-            const pending = room.inflight.get(operationId);
-            if (pending) await pending.catch(() => {});
-            if (room.operations.has(operationId)) return reply({type: 'ack', version: room.operations.get(operationId), operationId});
-            // Locks only exist for targets in the project, so this also validates the target.
-            const lock = room.locks.get(target);
-            if (!lock || lock.owner !== client.id || lock.until < Date.now()) return reply({type: 'rejected', code: 'busy'});
-            if (!validEvent(event)) return reply({type: 'rejected', code: 'unsupportedEdit'});
-            // Versions are issued synchronously so concurrent writes never share one. A failed write leaves a gap, which is harmless.
-            const item = {target, event, operationId, actor: client.id, version: ++room.issued};
-            const write = this.append(room, item);
-            room.inflight.set(operationId, write);
-            try {
-                await write;
-            } catch (error) {
-                console.error('Could not persist room event', room.id, error);
-                reply({type: 'error', code: 'saveFailed'});
-                return;
-            } finally {
-                room.inflight.delete(operationId);
-            }
-            lock.until = Date.now() + LOCK_MS;
-            this.broadcast(room, {type: 'event', ...item}, client.id);
-            reply({type: 'ack', version: item.version, operationId, snapshot: room.events.length >= SNAPSHOT_AFTER});
-            if (room.logged >= COMPACT_AFTER) this.snapshot(room).catch(error => console.error('Could not compact room log', room.id, error));
+        } else if (message.type === 'event' || message.type === 'operation') {
+            await this.record(room, client, message, reply);
         } else if (message.type === 'presence') {
             const now = Date.now();
             if (now - client.lastPresence < 20 && message.presence) return;

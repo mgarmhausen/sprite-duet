@@ -76,6 +76,7 @@ const messages = {
     checkConnection: ['Bitte Verbindung prüfen', 'Check your connection'],
     roomFull: ['Dieser Raum ist für zwei Kinder. Schließe eine andere Sitzung und versuche es erneut.', 'This room is for two people. Close another session and try again.'],
     invalidSprite: ['Ungültige Figur.', 'Invalid sprite.'],
+    tooManySprites: ['Dieses Projekt hat schon so viele Figuren, wie möglich sind.', 'This project already has as many sprites as it can hold.'],
     unsupportedEdit: ['Diese Aktion wird im Prototyp noch nicht geteilt.', 'This action is not shared in the prototype yet.'],
     saveFailed: ['Die Aktion konnte nicht gespeichert werden.', 'Could not save your change.'],
     sourceIntro: ['Dieser Prototyp verwendet den offenen Scratch-Editor unter AGPL-3.0-only.', 'This prototype uses the open-source Scratch editor under AGPL-3.0-only.'],

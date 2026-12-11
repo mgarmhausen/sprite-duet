@@ -284,3 +284,76 @@ test('a connection that floods messages is closed', async t => {
     const [code] = await once(socket, 'close');
     assert.equal(code, 1008);
 });
+
+const sprite = name => ({name, isStage: false, blocks: {}, variables: {}, costumes: [{name: 'c', assetId: 'a', md5ext: 'a.svg', dataFormat: 'svg'}], sounds: []});
+const reply = (client, requestId) => client.socket.messages.find(message => message.requestId === requestId);
+
+test('sprites can be added, renamed, reordered and deleted, and the target list survives a restart', async t => {
+    const {rooms, room, first, second, directory} = await fixture(t);
+    await rooms.handle(room, first, {type: 'operation', operationId: 'add', requestId: 'add', operation: {type: 'sprite-add', sprite: sprite('Cat')}});
+    assert.equal(reply(first, 'add').type, 'ack');
+    assert.equal(second.socket.messages.find(message => message.type === 'event').operation.type, 'sprite-add');
+    // A second sprite with the same name would make names ambiguous.
+    await rooms.handle(room, second, {type: 'operation', operationId: 'dup', requestId: 'dup', operation: {type: 'sprite-add', sprite: sprite('Cat')}});
+    assert.equal(reply(second, 'dup').code, 'invalidSprite');
+    // The new sprite can be reserved and edited.
+    await rooms.handle(room, first, {type: 'lock', target: 'Cat', requestId: 'lock'});
+    assert.equal(reply(first, 'lock').granted, true);
+    // Renaming needs the reservation, which moves to the new name.
+    await rooms.handle(room, second, {type: 'operation', operationId: 'steal', requestId: 'steal', operation: {type: 'sprite-rename', target: 'Cat', name: 'Dog'}});
+    assert.equal(reply(second, 'steal').code, 'busy');
+    await rooms.handle(room, first, {type: 'operation', operationId: 'rename', requestId: 'rename', operation: {type: 'sprite-rename', target: 'Cat', name: 'Dog'}});
+    assert.equal(reply(first, 'rename').type, 'ack');
+    assert.deepEqual(rooms.locks(room).map(lock => lock.target), ['Dog']);
+    await rooms.handle(room, first, {type: 'operation', operationId: 'reorder', requestId: 'reorder', operation: {type: 'sprite-reorder', target: 'Dog', index: 1}});
+    assert.equal(reply(first, 'reorder').type, 'ack');
+    await rooms.handle(room, first, {type: 'operation', operationId: 'info', requestId: 'info', operation: {type: 'sprite-info', target: 'Dog', info: {x: 10, y: -5, visible: false, rotationStyle: 'left-right'}}});
+    assert.equal(reply(first, 'info').type, 'ack');
+    await rooms.handle(room, first, {type: 'operation', operationId: 'remove', requestId: 'remove', operation: {type: 'sprite-delete', target: 'Sprite1'}});
+    assert.equal(reply(first, 'remove').code, 'busy');
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, first, {type: 'operation', operationId: 'remove2', requestId: 'remove2', operation: {type: 'sprite-delete', target: 'Sprite1'}});
+    assert.equal(reply(first, 'remove2').type, 'ack');
+    assert.deepEqual([...room.targets.keys()], ['Stage', 'Dog']);
+    // Edits to a deleted sprite are refused.
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1', requestId: 'gone'});
+    assert.equal(reply(second, 'gone').code, 'invalidSprite');
+    const restored = await new Rooms(directory).get(room.id);
+    assert.deepEqual([...restored.targets.keys()], ['Stage', 'Dog']);
+    assert.equal(restored.events.filter(item => item.operation).length, 5);
+});
+
+test('blocks can be shared to the stage while holding its reservation', async t => {
+    const {rooms, room, first} = await fixture(t);
+    const operation = {type: 'blocks-share', target: 'Stage', blocks: [{id: 'b1', opcode: 'event_whenflagclicked'}], variables: {target: [], stage: [{id: 'v', name: 'score', type: '', value: 0}]}};
+    await rooms.handle(room, first, {type: 'operation', operationId: 'share', requestId: 'share', operation});
+    assert.equal(reply(first, 'share').code, 'busy');
+    await rooms.handle(room, first, {type: 'lock', target: 'Stage'});
+    await rooms.handle(room, first, {type: 'operation', operationId: 'share2', requestId: 'share2', operation});
+    assert.equal(reply(first, 'share2').type, 'ack');
+});
+
+test('invalid sprite operations are rejected', async t => {
+    const {rooms, room, first} = await fixture(t);
+    const cases = {
+        stage: {type: 'sprite-add', sprite: {...sprite('Stage2'), isStage: true}},
+        reserved: {type: 'sprite-add', sprite: sprite('_mouse_')},
+        noCostume: {type: 'sprite-add', sprite: {...sprite('Bare'), costumes: []}},
+        deleteStage: {type: 'sprite-delete', target: 'Stage'},
+        renameMissing: {type: 'sprite-rename', target: 'Nobody', name: 'X'},
+        badIndex: {type: 'sprite-reorder', target: 'Sprite1', index: 0},
+        badInfo: {type: 'sprite-info', target: 'Sprite1', info: {x: 'far'}},
+        extraInfo: {type: 'sprite-info', target: 'Sprite1', info: {costume: 3}},
+        unknown: {type: 'sprite-explode', target: 'Sprite1'},
+        huge: {type: 'sprite-add', sprite: {...sprite('Huge'), blocks: {x: 'x'.repeat(800 * 1024)}}}
+    };
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, first, {type: 'operation', operationId: 'rename', requestId: 'rename', operation: {type: 'sprite-rename', target: 'Sprite1', name: '_stage_'}});
+    assert.equal(reply(first, 'rename').code, 'invalidSprite');
+    for (const [requestId, operation] of Object.entries(cases)) {
+        await rooms.handle(room, first, {type: 'operation', operationId: requestId, requestId, operation});
+        assert.equal(reply(first, requestId).type, 'rejected', requestId);
+    }
+    assert.equal(room.events.length, 0);
+    assert.deepEqual([...room.targets.keys()], ['Stage', 'Sprite1']);
+});
