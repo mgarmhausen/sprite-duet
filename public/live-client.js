@@ -218,6 +218,7 @@ export class LiveClient {
             const ack = await this.request(payload);
             this.version = Math.max(this.version, ack.version);
             this.onStatus(this.t('saved'));
+            if (ack.snapshot) this.scheduleSnapshot();
         }).catch(async error => {
             this.toast(error.message);
             this.ready = false;
@@ -226,6 +227,20 @@ export class LiveClient {
             try {await this.restore(await this.request({type: 'sync'}));} catch (syncError) {this.fail(syncError);}
         });
         this.scheduleRelease();
+    }
+
+    /**
+     * Sends the project once queued edits are saved, so the server can drop the events it replaces.
+     * The server only accepts it if no newer edit exists, so a stale snapshot is simply ignored.
+     */
+    scheduleSnapshot() {
+        if (this.snapshotPending) return;
+        this.snapshotPending = true;
+        this.queue = this.queue.then(async () => {
+            if (!this.ready) return;
+            const project = JSON.parse(this.vm.toJSON());
+            await this.request({type: 'snapshot', version: this.version, project});
+        }).catch(error => console.warn('Project snapshot was not saved', error)).finally(() => {this.snapshotPending = false;});
     }
 
     applyEvent(item) {

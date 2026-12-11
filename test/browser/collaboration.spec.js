@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {WebSocket} from 'ws';
 import {once} from 'node:events';
+import {readFile} from 'node:fs/promises';
 import {join, rejoin} from './helpers.js';
 
 test('two browsers share real Scratch blocks, live cursor, ghost, reload and export', async ({browser, request}) => {
@@ -173,6 +174,39 @@ test('new blocks from the palette, zoom, reverse editing and reconnect preserve 
     await expect.poll(() => a.evaluate(() => !!window.spriteDuet.client.ready)).toBe(true);
     await a.mouse.up();
     await expect.poll(() => a.evaluate(id => window.spriteDuet.workspace.getBlockById(id).getInputTargetBlock('STEPS').getFieldValue('NUM'), newId)).toBe('42');
+    await alice.context.close();
+    await bob.context.close();
+});
+
+test('a long session is folded into a project snapshot that restores correctly', async ({browser, request}) => {
+    const room = await (await request.post('/api/rooms')).json();
+    const alice = await join(browser, room.path, 'Mila');
+    const bob = await join(browser, room.path, 'Finn');
+    const a = alice.page;
+    const b = bob.page;
+    const edits = 230;
+    await a.evaluate(count => {
+        const input = window.spriteDuet.workspace.getBlockById('demo-move').getInputTargetBlock('STEPS');
+        for (let value = 1; value <= count; value++) input.setFieldValue(String(value), 'NUM');
+    }, edits);
+    await expect.poll(() => a.evaluate(() => window.spriteDuet.client.version), {timeout: 30000}).toBeGreaterThanOrEqual(edits);
+    // The server keeps the snapshot in <id>.json and newer edits in <id>.log.
+    const stored = async () => {
+        const file = name => readFile(new URL(`../../data/${room.id}.${name}`, import.meta.url), 'utf8').catch(() => '');
+        const snapshot = JSON.parse(await file('json'));
+        return snapshot.events.length + (await file('log')).split('\n').filter(Boolean).length;
+    };
+    await expect.poll(stored, {timeout: 15000}).toBeLessThan(edits - 150);
+    const steps = page => page.evaluate(() => {
+        const {workspace, vm} = window.spriteDuet;
+        const input = workspace.getBlockById('demo-move').getInputTargetBlock('STEPS');
+        return [input.getFieldValue('NUM'), String(vm.editingTarget.blocks.getBlock(input.id).fields.NUM.value)];
+    });
+    await expect.poll(() => steps(b)).toEqual([String(edits), String(edits)]);
+    await b.reload();
+    await rejoin(b);
+    expect(await steps(b)).toEqual([String(edits), String(edits)]);
+    expect(await b.evaluate(() => window.spriteDuet.workspace.getBlockById('demo-flag').getNextBlock()?.id)).toBe('demo-loop');
     await alice.context.close();
     await bob.context.close();
 });

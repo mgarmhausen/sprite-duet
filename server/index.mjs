@@ -47,6 +47,21 @@ export function missingBuildFiles(dir = root) {
     return ['dist/editor/scratch-gui-standalone.js', 'dist/source.tar.gz'].filter(file => !existsSync(path.join(dir, file)));
 }
 
+/** A token bucket: `capacity` tokens, refilled at `perSecond`. `take()` returns false when it is empty. */
+export function createTokenBucket({capacity, perSecond}, now = Date.now()) {
+    let tokens = capacity;
+    let updated = now;
+    return {
+        take(time = Date.now()) {
+            tokens = Math.min(capacity, tokens + (time - updated) / 1000 * perSecond);
+            updated = time;
+            if (tokens < 1) return false;
+            tokens--;
+            return true;
+        }
+    };
+}
+
 /** Allows `limit` hits per key within `windowMs`. */
 export function createRateLimiter({limit, windowMs}) {
     const hits = new Map();
@@ -73,7 +88,10 @@ export function createApp({
     roomsPerAddress = numberFromEnv('ROOMS_PER_ADDRESS', 30),
     roomWindowMs = 10 * 60 * 1000,
     idleMs = 10 * 60 * 1000,
-    trustProxy = process.env.TRUST_PROXY === '1'
+    trustProxy = process.env.TRUST_PROXY === '1',
+    // Messages per connection: a burst allowance, then a steady rate. Pointer updates alone are at most 25 per second.
+    messageRate = {capacity: 500, perSecond: 100},
+    retentionDays = numberFromEnv('ROOM_RETENTION_DAYS', 0)
 } = {}) {
     const rooms = new Rooms(dataDir, {idleMs});
     const limiter = createRateLimiter({limit: roomsPerAddress, windowMs: roomWindowMs});
@@ -171,7 +189,10 @@ export function createApp({
                 rooms.send(client, {type: 'welcome', id: client.id, participants: rooms.participants(room), locks: rooms.locks(room)});
                 rooms.broadcast(room, {type: 'participants', participants: rooms.participants(room)});
                 let chain = Promise.resolve();
+                const bucket = createTokenBucket(messageRate);
                 ws.on('message', data => {
+                    // A client sending faster than any editor would is disconnected. A real client reconnects and resyncs.
+                    if (!bucket.take()) return ws.close(1008);
                     let message;
                     try { message = JSON.parse(data.toString()); } catch { return ws.close(1007); }
                     if (!message || typeof message !== 'object' || Array.isArray(message)) return ws.close(1007);
@@ -202,7 +223,16 @@ export function createApp({
     }, 60 * 1000);
     timer.unref();
     sweeper.unref();
-    server.on('close', () => {clearInterval(timer); clearInterval(sweeper); wss.close();});
+    let retention;
+    if (retentionDays > 0) {
+        const removeExpired = () => rooms.deleteExpired(retentionDays * 24 * 60 * 60 * 1000)
+            .then(deleted => {if (deleted.length) console.log(`Deleted ${deleted.length} room(s) unchanged for ${retentionDays} days.`);})
+            .catch(error => console.error('Could not delete expired rooms', error));
+        removeExpired();
+        retention = setInterval(removeExpired, 60 * 60 * 1000);
+        retention.unref();
+    }
+    server.on('close', () => {clearInterval(timer); clearInterval(sweeper); clearInterval(retention); wss.close();});
     return {server, rooms, wss};
 }
 

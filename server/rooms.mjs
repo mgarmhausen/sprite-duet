@@ -1,5 +1,5 @@
 import {randomUUID, randomBytes} from 'node:crypto';
-import {appendFile, mkdir, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 const COLORS = ['#7c4dff', '#009e86'];
@@ -11,6 +11,10 @@ const MAX_TARGET_NAME = 100;
 const MAX_SVG_LENGTH = 150000;
 // Fold the append-only log back into the snapshot once it gets this long.
 const COMPACT_AFTER = 500;
+// Ask the editing client for a project snapshot once this many events would be replayed on join.
+export const SNAPSHOT_AFTER = 200;
+// Operation IDs remembered for duplicate detection. Retries only happen within seconds, so recent ones suffice.
+const REMEMBERED_OPERATIONS = 5000;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const validName = name => typeof name === 'string' && name.length > 0 && name.length <= MAX_TARGET_NAME;
@@ -124,7 +128,7 @@ export class Rooms {
             // Events at or below the snapshot version were already folded in before the log was cleared.
             if (item.version <= room.version) return;
             room.events.push(item);
-            room.operations.set(item.operationId, item.version);
+            this.remember(room, item);
             room.version = item.version;
             room.logged++;
         });
@@ -163,10 +167,42 @@ export class Rooms {
         return this.enqueue(room, async () => {
             await appendFile(this.file(room.id, 'log'), `${JSON.stringify(item)}\n`);
             room.events.push(item);
-            room.operations.set(item.operationId, item.version);
+            this.remember(room, item);
             room.version = item.version;
             room.logged++;
         });
+    }
+
+    remember(room, item) {
+        room.operations.set(item.operationId, item.version);
+        if (room.operations.size > REMEMBERED_OPERATIONS) room.operations.delete(room.operations.keys().next().value);
+    }
+
+    /**
+     * Deletes rooms whose files have not changed for `maxAgeMs`. Rooms that are loaded or loading are kept.
+     * Returns the IDs of deleted rooms.
+     */
+    async deleteExpired(maxAgeMs, now = Date.now()) {
+        let names;
+        try {
+            names = await readdir(this.directory);
+        } catch (error) {
+            if (error.code === 'ENOENT') return [];
+            throw error;
+        }
+        const deleted = [];
+        for (const name of names) {
+            const id = name.slice(0, -'.json'.length);
+            if (!name.endsWith('.json') || !ROOM_ID.test(id) || this.rooms.has(id) || this.loads.has(id)) continue;
+            const modified = await Promise.all(['json', 'log'].map(extension => stat(this.file(id, extension)).then(info => info.mtimeMs, () => 0)));
+            if (now - Math.max(...modified) < maxAgeMs) continue;
+            // Remove the snapshot first, so a concurrent load finds no room rather than a room without its log.
+            await rm(this.file(id, 'json'), {force: true});
+            await rm(this.file(id, 'log'), {force: true});
+            if (this.stored !== null) this.stored--;
+            deleted.push(id);
+        }
+        return deleted;
     }
 
     /** Unloads rooms nobody has used for `idleMs`, folding their logs into the snapshot first. */
@@ -243,6 +279,15 @@ export class Rooms {
                 await this.snapshot(room);
             }
             reply({type: 'state', project: room.project, events: room.events, version: room.version});
+        } else if (message.type === 'snapshot') {
+            // The editing client sends its project at a version both sides agree on, so joiners replay fewer events.
+            const othersEditing = [...room.locks.values()].some(lock => lock.owner !== client.id);
+            const current = message.version === room.version && room.issued === room.version && room.events.length > 0;
+            if (!current || othersEditing || !validProject(message.project)) return reply({type: 'snapshot-result', accepted: false});
+            room.project = message.project;
+            room.events = [];
+            await this.snapshot(room);
+            reply({type: 'snapshot-result', accepted: true});
         } else if (message.type === 'sync') {
             reply({type: 'state', project: room.project, events: room.events, version: room.version});
         } else if (message.type === 'lock') {
@@ -283,7 +328,7 @@ export class Rooms {
             }
             lock.until = Date.now() + LOCK_MS;
             this.broadcast(room, {type: 'event', ...item}, client.id);
-            reply({type: 'ack', version: item.version, operationId});
+            reply({type: 'ack', version: item.version, operationId, snapshot: room.events.length >= SNAPSHOT_AFTER});
             if (room.logged >= COMPACT_AFTER) this.snapshot(room).catch(error => console.error('Could not compact room log', room.id, error));
         } else if (message.type === 'presence') {
             const now = Date.now();

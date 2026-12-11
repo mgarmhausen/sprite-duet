@@ -17,8 +17,8 @@ You should get a first response within 14 days. Once a fix is available, we'll p
 Keep these limits in mind before deploying SpriteDuet. Reports that only restate them are not vulnerabilities, but ideas for improving them are welcome as issues.
 
 - **Access control is the invite link.** Anyone with a room link can join it. Rooms have random 144-bit IDs, but there are no accounts, passwords, or invite revocation.
-- **Limited hardening.** The server limits room creation per address and in total, unloads idle rooms, validates the shape and size of incoming data, and sends a Content-Security-Policy. It does not delete old rooms, check that Scratch events are semantically valid, or limit how fast a connected participant can send edits. Run it on a trusted network or behind a reverse proxy with HTTPS.
+- **Limited hardening.** The server limits room creation per address and in total, disconnects connections that send messages faster than an editor would, unloads idle rooms, validates the shape and size of incoming data, and sends a Content-Security-Policy. It does not check that Scratch events or project snapshots are semantically valid. A participant can therefore break the shared project for both people, the same as by editing it badly. Run it on a trusted network or behind a reverse proxy with HTTPS.
 - **The Content-Security-Policy allows `'unsafe-eval'`**, because the Scratch editor compiles its project schema with `new Function`. Inline and third-party scripts are still blocked.
-- **A room's event history is never truncated.** Every edit is kept and replayed when someone joins, so a very long session makes joining slower.
+- **Old rooms are kept by default.** Set `ROOM_RETENTION_DAYS` to delete rooms that have not changed for that many days.
 - **Room data is stored unencrypted** as JSON and JSON-lines files under `data/`.
 - **The bundled Scratch editor** may load upstream resources or contact upstream services.
