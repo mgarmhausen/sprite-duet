@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8fc">
+  <title>SpriteDuet</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%237c4dff'/%3E%3Cpath d='M11 12h7v-3h5v3h7v16h-7v3h-5v-3h-7z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="landing" hidden>
+    <nav class="site-nav">
+      <a href="/" class="brand"><span class="brand-icon">▧</span> SpriteDuet<span class="beta" data-text="prototype"></span></a>
+      <label class="locale-picker"><span data-text="language"></span> <select data-language><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select></label>
+    </nav>
+    <main class="welcome">
+      <div class="welcome-copy">
+        <div class="eyebrow" data-text="welcomeEyebrow"></div>
+        <h1><span class="idea-line" data-text="idea"></span><br><span data-text="bringToLife"></span></h1>
+        <p data-text="welcomeText"></p>
+        <button id="create-room" class="button primary"><span class="button-label" data-text="createRoom"></span><span aria-hidden="true">↗</span></button>
+        <div class="welcome-detail"><span data-text="noAccount"></span><span data-text="privateLink"></span><span data-text="twoFriends"></span></div>
+      </div>
+      <div class="hero-board" data-label="boardPreview">
+        <div class="board-top"><span class="mini-dots">● ● ●</span><span data-text="projectTitle"></span><span class="board-live">● LIVE</span></div>
+        <div class="board-grid">
+          <div class="demo-script">
+            <div class="demo-block event"><span data-text="when"></span> <span class="flag">⚑</span> <span data-text="clicked"></span></div>
+            <div class="demo-loop"><span data-text="forever"></span>
+              <div class="demo-block motion"><span data-text="move"></span> <b>10</b> <span data-text="steps"></span></div>
+              <div class="demo-block motion"><span data-text="turn"></span> <b>15</b> <span data-text="degrees"></span></div>
+              <div class="demo-block control"><span data-text="wait"></span> <b>0.1</b> <span data-text="seconds"></span></div>
+              <span class="loop-tail">↶</span>
+            </div>
+          </div>
+          <div class="demo-pointer purple"><span>➤</span><b data-text="demoYou"></b></div>
+          <div class="demo-pointer green"><span>➤</span><b data-text="friend"></b></div>
+          <div class="board-sticker" data-text="ideaIntoGame"></div>
+        </div>
+        <div class="board-bottom"><span class="avatar purple-bg">1</span><span class="avatar green-bg">2</span><span data-text="moreFun"></span></div>
+      </div>
+    </main>
+    <div class="feature-strip">
+      <div><span class="feature-icon">↖</span><strong data-text="seeTitle"></strong><p data-text="seeDescription"></p></div>
+      <div><span class="feature-icon">▧</span><strong data-text="blocksTitle"></strong><p data-text="blocksDescription"></p></div>
+      <div><span class="feature-icon">♡</span><strong data-text="friendsTitle"></strong><p data-text="friendsDescription"></p></div>
+    </div>
+    <footer><span data-text="credits"></span> <a href="/source" data-text="source"></a> · <a href="/editor/LICENSE.txt" data-text="license"></a></footer>
+  </div>
+
+  <div id="studio" hidden>
+    <header class="studio-header">
+      <a href="/" class="brand"><span class="brand-icon">▧</span> SpriteDuet</a><span class="header-divider"></span>
+      <div class="project-title"><strong data-text="projectTitle"></strong> <span data-text="privateRoom"></span></div>
+      <div class="header-actions">
+        <span id="save-status" role="status"><span class="status-dot"></span> <span data-text="connecting"></span></span>
+        <div id="participants"></div>
+        <label class="locale-picker"><span data-text="language"></span> <select data-language><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select></label>
+        <button id="invite" class="button small"><span aria-hidden="true">↗</span> <span data-text="invite"></span></button>
+        <button id="download" class="button small secondary" data-title="download">↓ .sb3</button>
+      </div>
+    </header>
+    <div class="studio-note"><span class="note-label" data-text="buildTogether"></span><span id="activity" role="status" data-text="inviteHint"></span><button id="follow" data-text="follow" hidden></button></div>
+    <main id="editor-shell"><div id="scratch-root"></div><div id="presence-layer" aria-hidden="true"></div><div id="loading"><span class="loading-block"></span><strong data-text="preparing"></strong><span data-text="loading"></span></div></main>
+    <div class="studio-foot"><span data-text="studioNote"></span><a href="/source"><span data-text="source"></span> · AGPL</a></div>
+  </div>
+
+  <dialog id="join-dialog">
+    <form id="join-form">
+      <label class="locale-picker"><span data-text="language"></span> <select data-language><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select></label>
+      <div class="dialog-icon">✦</div><div class="eyebrow" data-text="hello"></div><h2 data-text="nickTitle"></h2><p data-text="nickHint"></p>
+      <label for="nickname" data-text="nickname"></label><input id="nickname" name="nickname" maxlength="24" data-placeholder="nickExample" autocomplete="off" required>
+      <button type="submit" class="button primary"><span class="button-label" data-text="join"></span><span aria-hidden="true">→</span></button>
+      <small data-text="joinHint"></small>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
