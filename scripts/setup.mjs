@@ -1,16 +1,14 @@
-import {existsSync} from 'node:fs';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {existsSync, mkdirSync} from 'node:fs';
+import {SCRATCH_COMMIT, SCRATCH_REPOSITORY, assertPinnedCommit, editor, run} from './editor.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const editor = fileURLToPath(new URL('../research/scratch-editor/', import.meta.url));
-const run = (command, args, cwd = root) => {
-    const result = spawnSync(command, args, {cwd, stdio: 'inherit', shell: process.platform === 'win32', env: {...process.env, HUSKY: '0'}});
-    if (result.status !== 0) process.exit(result.status || 1);
-};
 if (!existsSync(editor)) {
-    run('git', ['clone', 'https://github.com/scratchfoundation/scratch-editor.git', 'research/scratch-editor']);
-    run('git', ['checkout', 'ee8bd63153def348c3e481220589f47089050960'], editor);
+    // Fetch only the pinned commit instead of the whole history.
+    mkdirSync(editor, {recursive: true});
+    run('git', ['init', '--quiet'], {cwd: editor});
+    run('git', ['remote', 'add', 'origin', SCRATCH_REPOSITORY], {cwd: editor});
+    run('git', ['fetch', '--depth', '1', 'origin', SCRATCH_COMMIT], {cwd: editor});
+    run('git', ['checkout', '--quiet', 'FETCH_HEAD'], {cwd: editor});
 }
-run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], editor);
+assertPinnedCommit();
+run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd: editor});
 run('node', ['scripts/build-editor.mjs']);

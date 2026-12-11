@@ -20,6 +20,16 @@ npm start
 
 `npm run setup` only needs to run once. After changing files in `public/`, reload the browser. After changing `server/`, restart `npm start`.
 
+## Changing the Scratch editor
+
+Keep changes to `research/scratch-editor` in patch files under `patches/`, so they are reviewable and survive a fresh setup:
+
+1. Edit the files in `research/scratch-editor`.
+2. Save the change as a patch, for example `git -C research/scratch-editor diff -- packages/scratch-gui > patches/my-change.patch`. Patches are applied in file-name order.
+3. Run `npm run build` and the browser tests.
+
+To move to a newer Scratch commit, update `SCRATCH_COMMIT` in `scripts/editor.mjs`, delete `research/scratch-editor`, run `npm run setup`, and refresh any patch that no longer applies.
+
 ## Checks
 
 Run these before opening a pull request:

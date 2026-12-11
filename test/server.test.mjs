@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendFile, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Rooms} from '../server/rooms.mjs';
-import {createApp, createRateLimiter} from '../server/index.mjs';
+import {createApp, createRateLimiter, missingBuildFiles} from '../server/index.mjs';
 
 const socket = () => ({readyState: 1, messages: [], send(data) {this.messages.push(JSON.parse(data));}});
 const project = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Sprite1', isStage: false, blocks: {}}]};
@@ -199,4 +199,13 @@ test('the rate limiter forgets old hits', () => {
     assert.equal(limiter.take('a', 0), 0);
     assert.equal(limiter.take('a', 500), 1);
     assert.equal(limiter.take('a', 1000), 0);
+});
+
+test('missing build output is reported', async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'sprite-duet-'));
+    t.after(() => rm(directory, {recursive: true, force: true}));
+    assert.deepEqual(missingBuildFiles(directory), ['dist/editor/scratch-gui-standalone.js', 'dist/source.tar.gz']);
+    await mkdir(path.join(directory, 'dist'), {recursive: true});
+    await writeFile(path.join(directory, 'dist/source.tar.gz'), '');
+    assert.deepEqual(missingBuildFiles(directory), ['dist/editor/scratch-gui-standalone.js']);
 });

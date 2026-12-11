@@ -85,9 +85,9 @@ The starter project assigns stable IDs to the shadow blocks that hold number fie
 
 ## Building the editor
 
-SpriteDuet uses the [Scratch Foundation's open-source editor](https://github.com/scratchfoundation/scratch-editor) at commit `ee8bd63153def348c3e481220589f47089050960` (GUI and VM 15.3.0, Scratch Blocks 2.2.10). Setup downloads it into the Git-ignored directory `research/scratch-editor`.
+SpriteDuet uses the [Scratch Foundation's open-source editor](https://github.com/scratchfoundation/scratch-editor) at commit `ee8bd63153def348c3e481220589f47089050960` (GUI and VM 15.3.0, Scratch Blocks 2.2.10). Setup fetches only that commit into the Git-ignored directory `research/scratch-editor`. The commit is pinned in [`scripts/editor.mjs`](scripts/editor.mjs), and setup and build stop with an error if the checkout is at a different commit.
 
-The build adds a `scratch-live-workspace` host event at `this.attachVM()` in `packages/scratch-gui/src/containers/blocks.jsx`. The app receives the workspace, Scratch Blocks, and the VM through that event.
+SpriteDuet's changes to the editor live in [`patches/`](patches/). The build applies each patch with `git apply` unless it is already applied, and stops if a patch no longer fits. The current patch adds a `scratch-live-workspace` host event after `this.attachVM()` in `packages/scratch-gui/src/containers/blocks.jsx`. The app receives the workspace, Scratch Blocks, and the VM through that event.
 
 Setup installs Scratch dependencies with `--ignore-scripts` to skip building native graphics test modules on Windows. The prototype disables micro:bit firmware support. It bundles Storage and Task Herder from their TypeScript sources using the loader's `transpileOnly` option. This build may emit an upstream warning about the type-only `AssetId` export.
 
@@ -96,7 +96,7 @@ npm run build
 npm run source
 ```
 
-The build produces `dist/editor` and `dist/source.tar.gz`. After editing app files, reload the browser to see the changes and run `npm run source` to refresh the downloadable source archive.
+The build produces `dist/editor` and `dist/source.tar.gz`. The server warns at startup if either is missing, and `/source.tar.gz` answers with HTTP 503 until the archive exists, because AGPL-3.0 requires offering the source. After editing app files, reload the browser to see the changes and run `npm run source` to refresh the downloadable source archive.
 
 ## Testing
 

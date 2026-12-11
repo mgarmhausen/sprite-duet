@@ -1,6 +1,7 @@
 import http from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {WebSocketServer} from 'ws';
 import {Rooms, ROOM_ID} from './rooms.mjs';
@@ -40,6 +41,11 @@ const numberFromEnv = (name, fallback) => {
     const value = Number(process.env[name]);
     return Number.isFinite(value) && value > 0 ? value : fallback;
 };
+
+/** Lists build outputs the server needs that are missing under `dir`. */
+export function missingBuildFiles(dir = root) {
+    return ['dist/editor/scratch-gui-standalone.js', 'dist/source.tar.gz'].filter(file => !existsSync(path.join(dir, file)));
+}
 
 /** Allows `limit` hits per key within `windowMs`. */
 export function createRateLimiter({limit, windowMs}) {
@@ -114,7 +120,10 @@ export function createApp({
                 return;
             }
             if (url.pathname === '/source.tar.gz') {
-                const archive = await readFile(path.join(root, 'dist/source.tar.gz'));
+                const file = path.join(root, 'dist/source.tar.gz');
+                // AGPL-3.0 requires offering the source, so say clearly when the archive has not been built.
+                if (!existsSync(file)) return res.writeHead(503, {'Content-Type': 'text/plain; charset=utf-8'}).end('The source archive has not been built yet. The operator needs to run `npm run source`.');
+                const archive = await readFile(file);
                 res.writeHead(200, {'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="sprite-duet-source.tar.gz"'}).end(archive);
                 return;
             }
@@ -200,6 +209,11 @@ export function createApp({
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const port = Number(process.env.PORT || 4173);
     const host = process.env.HOST || '127.0.0.1';
+    const missing = missingBuildFiles();
+    if (missing.length) {
+        console.warn(`Missing build output: ${missing.join(', ')}`);
+        console.warn('Run `npm run setup` (or `npm run build` if the editor is already installed). AGPL-3.0 requires serving the source archive at /source.tar.gz.');
+    }
     const {server} = createApp();
     server.listen(port, host, () => console.log(`SpriteDuet is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
 }

@@ -1,21 +1,13 @@
-import {readFileSync, writeFileSync, mkdirSync, copyFileSync} from 'node:fs';
+import {writeFileSync, mkdirSync, copyFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {applyPatches, assertPinnedCommit, editor, root} from './editor.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const editor = path.join(root, 'research/scratch-editor');
 const gui = path.join(editor, 'packages/scratch-gui');
+assertPinnedCommit();
+// patches/ holds SpriteDuet's changes to the editor, such as the event that exposes the mounted workspace.
+applyPatches();
 process.chdir(gui);
-const blocksPath = path.join(gui, 'src/containers/blocks.jsx');
-let source = readFileSync(blocksPath, 'utf8');
-const marker = "'scratch-live-workspace'";
-if (!source.includes(marker)) {
-    const needle = '        this.attachVM();';
-    if (!source.includes(needle)) throw new Error('Scratch integration point changed: this.attachVM() missing.');
-    source = source.replace(needle, `${needle}\n        // Expose the mounted workspace to the host without React internals.\n        window.dispatchEvent(new CustomEvent('scratch-live-workspace', {\n            detail: {workspace: this.workspace, ScratchBlocks: this.ScratchBlocks, vm: this.props.vm}\n        }));`);
-    writeFileSync(blocksPath, source);
-}
 process.env.NODE_ENV = 'production';
 process.env.BUILD_TYPE = 'dist-standalone';
 process.env.CI = '1';
