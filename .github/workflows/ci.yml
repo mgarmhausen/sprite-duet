@@ -26,3 +26,34 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Building the Scratch editor takes several minutes, so reuse it until the pinned commit, patches, or build scripts change.
+      - name: Restore Scratch editor build
+        id: editor-cache
+        uses: actions/cache@v4
+        with:
+          path: dist
+          key: scratch-editor-${{ runner.os }}-${{ hashFiles('scripts/editor.mjs', 'scripts/build-editor.mjs', 'scripts/package-source.mjs', 'patches/**') }}
+      - name: Build Scratch editor
+        if: steps.editor-cache.outputs.cache-hit != 'true'
+        run: npm run setup
+      # The runner image includes Google Chrome, which the suite uses through Playwright's "chrome" channel.
+      - run: npm run test:browser
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7

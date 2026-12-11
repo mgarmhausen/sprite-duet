@@ -7,18 +7,33 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 ### Added
 
 - Contributing guide, security policy, code of conduct, and issue and pull request templates.
-- GitHub Actions CI that runs ESLint and the server tests.
+- GitHub Actions CI that runs ESLint, the server tests, and the browser tests. The browser job caches the Scratch editor build.
 - ESLint configuration and `npm run lint`.
 - `.editorconfig`.
+- Server limits on room creation: `ROOMS_PER_ADDRESS` per client address within 10 minutes (HTTP 429) and `MAX_ROOMS` in total (HTTP 503). `TRUST_PROXY=1` reads the client address from `X-Forwarded-For`.
+- Content-Security-Policy and Cross-Origin-Opener-Policy headers.
+- Idle rooms are unloaded from memory after 10 minutes.
+- `patches/` holds SpriteDuet's changes to the Scratch editor. The build applies them with `git apply` instead of a string replacement.
+- The server warns at startup when the editor build or the source archive is missing, and `/source.tar.gz` returns HTTP 503 until the archive is built.
 
 ### Changed
 
+- Room edits are appended to a per-room log instead of rewriting the whole room file for every edit. Existing room files load unchanged.
+- The server validates the structure of the starter project, limits single edits to 256 KB, and forwards only known presence fields.
+- Concurrent retries of the same edit are stored once.
+- Malformed URLs return 400, and unsupported methods return 405.
+- Server error replies carry only a code, which the client translates.
+- Remaining German text outside the translations is now English: the default nickname (`Guest`), the source-archive build message, and the test data.
+- Setup fetches only the pinned Scratch commit instead of the full history, and setup and build stop if the checkout is at a different commit. The commit is pinned in one place, `scripts/editor.mjs`.
+- `tar` is a declared dev dependency instead of being borrowed from the Scratch editor's dependencies.
+- Browser tests run in English by default and read their UI labels from `public/i18n.js` through a shared helper (`test/browser/helpers.js`). The language-switching test still covers German.
 - `public/style.css` is now formatted for readability.
 - `package.json` declares the required Node.js version and repository metadata.
 
 ### Removed
 
 - The internal German research memo `REPOSITORY-PRUEFUNG.md`.
+- Fallback to the legacy `blockfreunde-name` session key.
 
 ## 0.1.0
 

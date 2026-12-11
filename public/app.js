@@ -51,7 +51,7 @@ if (!room) {
         button.disabled = true;
         try {
             const response = await fetch('/api/rooms', {method: 'POST'});
-            if (!response.ok) throw new Error(t('createFailed'));
+            if (!response.ok) throw new Error(t(response.status === 429 ? 'tooManyRooms' : 'createFailed'));
             const data = await response.json();
             location.href = data.path;
         } catch (error) {toast(error.message); button.disabled = false;}
@@ -62,7 +62,7 @@ if (!room) {
     const dialog = $('#join-dialog');
     const resume = sessionStorage.getItem(resumeKey) === room;
     sessionStorage.removeItem(resumeKey);
-    const savedName = sessionStorage.getItem(nicknameKey) || sessionStorage.getItem('blockfreunde-name');
+    const savedName = sessionStorage.getItem(nicknameKey);
     const inviteName = new URL(location.href).searchParams.get('name');
     $('#nickname').value = (resume ? savedName : inviteName || savedName) || '';
     if (resume && $('#nickname').value.trim()) startJoining($('#nickname').value.trim());

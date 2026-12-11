@@ -1,0 +1,15 @@
+diff --git a/packages/scratch-gui/src/containers/blocks.jsx b/packages/scratch-gui/src/containers/blocks.jsx
+index b170d0e..6400f77 100644
+--- a/packages/scratch-gui/src/containers/blocks.jsx
++++ b/packages/scratch-gui/src/containers/blocks.jsx
+@@ -177,6 +177,10 @@ class Blocks extends React.Component {
+         this.workspace.getToolbox().selectItemByPosition(0);
+ 
+         this.attachVM();
++        // Expose the mounted workspace to the host without React internals.
++        window.dispatchEvent(new CustomEvent('scratch-live-workspace', {
++            detail: {workspace: this.workspace, ScratchBlocks: this.ScratchBlocks, vm: this.props.vm}
++        }));
+         // Only update blocks/vm locale when visible to avoid sizing issues
+         // If locale changes while not visible it will get handled in didUpdate
+         if (this.props.isVisible) {

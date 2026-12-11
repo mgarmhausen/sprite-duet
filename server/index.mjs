@@ -1,37 +1,109 @@
 import http from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {WebSocketServer} from 'ws';
-import {Rooms} from './rooms.mjs';
+import {Rooms, ROOM_ID} from './rooms.mjs';
 import {translate} from '../public/i18n.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8'};
+const ROOM_PATH = new RegExp(`^/room/${ROOM_ID.source.slice(1, -1)}$`);
+// The Scratch editor sets inline styles and loads costumes and sounds as data: and blob: URLs.
+// Its project validation (ajv, via scratch-parser) compiles schemas with `new Function`, which needs 'unsafe-eval'.
+// Inline and third-party scripts stay blocked.
+const CSP = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+].join('; ');
 
-export function createApp({dataDir = path.join(root, 'data')} = {}) {
-    const rooms = new Rooms(dataDir);
+const sameOrigin = req => {
+    if (!req.headers.origin) return true;
+    try {
+        return new URL(req.headers.origin).host === req.headers.host;
+    } catch {
+        return false;
+    }
+};
+
+const numberFromEnv = (name, fallback) => {
+    const value = Number(process.env[name]);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+
+/** Lists build outputs the server needs that are missing under `dir`. */
+export function missingBuildFiles(dir = root) {
+    return ['dist/editor/scratch-gui-standalone.js', 'dist/source.tar.gz'].filter(file => !existsSync(path.join(dir, file)));
+}
+
+/** Allows `limit` hits per key within `windowMs`. */
+export function createRateLimiter({limit, windowMs}) {
+    const hits = new Map();
+    return {
+        take(key, now = Date.now()) {
+            const recent = (hits.get(key) || []).filter(time => now - time < windowMs);
+            if (recent.length >= limit) {
+                hits.set(key, recent);
+                return Math.ceil((recent[0] + windowMs - now) / 1000);
+            }
+            recent.push(now);
+            hits.set(key, recent);
+            return 0;
+        },
+        prune(now = Date.now()) {
+            for (const [key, times] of hits) if (!times.some(time => now - time < windowMs)) hits.delete(key);
+        }
+    };
+}
+
+export function createApp({
+    dataDir = path.join(root, 'data'),
+    maxRooms = numberFromEnv('MAX_ROOMS', 10000),
+    roomsPerAddress = numberFromEnv('ROOMS_PER_ADDRESS', 30),
+    roomWindowMs = 10 * 60 * 1000,
+    idleMs = 10 * 60 * 1000,
+    trustProxy = process.env.TRUST_PROXY === '1'
+} = {}) {
+    const rooms = new Rooms(dataDir, {idleMs});
+    const limiter = createRateLimiter({limit: roomsPerAddress, windowMs: roomWindowMs});
+    // Behind a reverse proxy every request comes from the proxy, which appends the real client address last.
+    const clientAddress = req => (trustProxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
+
     const server = http.createServer(async (req, res) => {
         try {
             const url = new URL(req.url, 'http://localhost');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Referrer-Policy', 'no-referrer');
+            res.setHeader('Content-Security-Policy', CSP);
+            res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
             if (url.pathname === '/api/health') {
                 res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({ok: true}));
                 return;
             }
-            if (url.pathname === '/api/rooms' && req.method === 'POST') {
-                const origin = req.headers.origin;
-                if (origin && new URL(origin).host !== req.headers.host) return res.writeHead(403).end();
+            if (url.pathname === '/api/rooms') {
+                if (req.method !== 'POST') return res.writeHead(405, {Allow: 'POST'}).end();
+                if (!sameOrigin(req)) return res.writeHead(403).end();
+                if (await rooms.count() >= maxRooms) {
+                    console.warn(`Room limit of ${maxRooms} reached. Raise MAX_ROOMS or remove old rooms from the data directory.`);
+                    return res.writeHead(503, {'Content-Type': 'application/json'}).end(JSON.stringify({code: 'roomLimit'}));
+                }
+                const retryAfter = limiter.take(clientAddress(req));
+                if (retryAfter) return res.writeHead(429, {'Content-Type': 'application/json', 'Retry-After': String(retryAfter)}).end(JSON.stringify({code: 'tooManyRooms'}));
                 const room = await rooms.create();
                 return res.writeHead(201, {'Content-Type': 'application/json'}).end(JSON.stringify({id: room.id, path: `/room/${room.id}`}));
             }
-            let base = path.join(root, 'public');
-            let relative = url.pathname === '/' || /^\/room\/[a-zA-Z0-9_-]{24}$/.test(url.pathname) ? 'index.html' : decodeURIComponent(url.pathname).slice(1);
-            if (url.pathname.startsWith('/editor/')) {
-                base = path.join(root, 'dist/editor');
-                relative = decodeURIComponent(url.pathname).slice('/editor/'.length);
-            }
+            if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405, {Allow: 'GET, HEAD'}).end();
             if (url.pathname === '/source') {
                 const language = url.searchParams.get('lang') === 'de' ? 'de' : 'en';
                 const t = key => translate(language, key);
@@ -48,9 +120,23 @@ export function createApp({dataDir = path.join(root, 'data')} = {}) {
                 return;
             }
             if (url.pathname === '/source.tar.gz') {
-                const archive = await readFile(path.join(root, 'dist/source.tar.gz'));
+                const file = path.join(root, 'dist/source.tar.gz');
+                // AGPL-3.0 requires offering the source, so say clearly when the archive has not been built.
+                if (!existsSync(file)) return res.writeHead(503, {'Content-Type': 'text/plain; charset=utf-8'}).end('The source archive has not been built yet. The operator needs to run `npm run source`.');
+                const archive = await readFile(file);
                 res.writeHead(200, {'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="sprite-duet-source.tar.gz"'}).end(archive);
                 return;
+            }
+            let base = path.join(root, 'public');
+            let relative;
+            try {
+                relative = url.pathname === '/' || ROOM_PATH.test(url.pathname) ? 'index.html' : decodeURIComponent(url.pathname).slice(1);
+                if (url.pathname.startsWith('/editor/')) {
+                    base = path.join(root, 'dist/editor');
+                    relative = decodeURIComponent(url.pathname).slice('/editor/'.length);
+                }
+            } catch {
+                return res.writeHead(400).end();
             }
             const filename = path.resolve(base, relative);
             if (!filename.startsWith(`${base}${path.sep}`)) return res.writeHead(403).end();
@@ -59,20 +145,26 @@ export function createApp({dataDir = path.join(root, 'data')} = {}) {
             res.writeHead(200, {'Content-Type': MIME[path.extname(filename)] || 'application/octet-stream', 'Cache-Control': 'no-cache'}).end(contents);
         } catch (error) {
             if (error.code !== 'ENOENT') console.error('HTTP request failed', error);
-            res.writeHead(error.code === 'ENOENT' ? 404 : 500).end('Datei nicht gefunden.');
+            if (!res.headersSent) res.writeHead(error.code === 'ENOENT' ? 404 : 500);
+            res.end();
         }
     });
     const wss = new WebSocketServer({noServer: true, maxPayload: 1024 * 1024});
     server.on('upgrade', async (req, socket, head) => {
         try {
             const url = new URL(req.url, 'http://localhost');
-            if (url.pathname !== '/live' || (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) return socket.destroy();
+            if (url.pathname !== '/live' || !sameOrigin(req)) return socket.destroy();
             const room = await rooms.get(url.searchParams.get('room'));
             if (!room) return socket.destroy();
             wss.handleUpgrade(req, socket, head, ws => {
                 const client = rooms.attach(room, ws, url.searchParams.get('name'));
+                if (client === undefined) {
+                    // The room was unloaded between lookup and upgrade. The client reconnects and loads it again.
+                    ws.close(1013);
+                    return;
+                }
                 if (!client) {
-                    ws.send(JSON.stringify({type: 'full', error: 'Dieser Raum ist für zwei Kinder. Schließe eine andere Sitzung und versuche es erneut.'}));
+                    ws.send(JSON.stringify({type: 'full', code: 'roomFull'}));
                     ws.close(4003);
                     return;
                 }
@@ -87,7 +179,7 @@ export function createApp({dataDir = path.join(root, 'data')} = {}) {
                     if (message.type === 'presence') rooms.handle(room, client, message).catch(console.error);
                     else chain = chain.then(() => rooms.handle(room, client, message)).catch(error => {
                         console.error('Room message failed', room.id, error);
-                        rooms.send(client, {type: 'error', requestId: message.requestId, code: 'saveFailed', error: 'Die Aktion konnte nicht gespeichert werden.'});
+                        rooms.send(client, {type: 'error', requestId: message.requestId, code: 'saveFailed'});
                     });
                 });
                 ws.on('close', () => rooms.detach(room, client));
@@ -101,14 +193,27 @@ export function createApp({dataDir = path.join(root, 'data')} = {}) {
     const timer = setInterval(() => {
         for (const room of rooms.rooms.values()) rooms.expire(room);
     }, 1000);
+    let sweeping = false;
+    const sweeper = setInterval(async () => {
+        if (sweeping) return;
+        sweeping = true;
+        limiter.prune();
+        try {await rooms.evictIdle();} finally {sweeping = false;}
+    }, 60 * 1000);
     timer.unref();
-    server.on('close', () => {clearInterval(timer); wss.close();});
+    sweeper.unref();
+    server.on('close', () => {clearInterval(timer); clearInterval(sweeper); wss.close();});
     return {server, rooms, wss};
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const port = Number(process.env.PORT || 4173);
     const host = process.env.HOST || '127.0.0.1';
+    const missing = missingBuildFiles();
+    if (missing.length) {
+        console.warn(`Missing build output: ${missing.join(', ')}`);
+        console.warn('Run `npm run setup` (or `npm run build` if the editor is already installed). AGPL-3.0 requires serving the source archive at /source.tar.gz.');
+    }
     const {server} = createApp();
-    server.listen(port, host, () => console.log(`SpriteDuet läuft: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
+    server.listen(port, host, () => console.log(`SpriteDuet is running at http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`));
 }
