@@ -7,6 +7,11 @@ async function join(browser, path, name, viewport = {width: 1440, height: 1000})
     const page = await context.newPage();
     page.on('pageerror', error => console.log(`[${name}] PAGE ERROR: ${error.message}`));
     page.on('console', message => {if (message.type() === 'error') console.log(`[${name}] ${message.text().slice(0, 350)}`);});
+    // Record Content-Security-Policy violations so a test can assert that the editor works under the server's policy.
+    await page.addInitScript(() => {
+        window.cspViolations = [];
+        document.addEventListener('securitypolicyviolation', event => window.cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
+    });
     await page.goto(path);
     await page.getByLabel('Dein Spitzname').fill(name);
     await page.getByRole('button', {name: 'Ab ins Projekt'}).click();
@@ -74,6 +79,8 @@ test('two browsers share real Scratch blocks, live cursor, ghost, reload and exp
     const download = await downloadReady;
     expect(download.suggestedFilename()).toMatch(/\.sb3$/);
     await a.screenshot({path: 'test-results/studio.png'});
+    expect(await a.evaluate(() => window.cspViolations)).toEqual([]);
+    expect(await b.evaluate(() => window.cspViolations)).toEqual([]);
     await alice.context.close();
     await bob.context.close();
 });

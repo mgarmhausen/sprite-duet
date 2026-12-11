@@ -54,6 +54,7 @@ const messages = {
     join: ['Ab ins Projekt', 'Join the project'],
     joinHint: ['Nur wer euren Einladungslink kennt, kann beitreten.', 'Only people with your invite link can join.'],
     createFailed: ['Der Raum konnte nicht erstellt werden.', 'Could not create the room.'],
+    tooManyRooms: ['Du hast gerade sehr viele Räume erstellt. Bitte versuche es in ein paar Minuten erneut.', 'You have created a lot of rooms recently. Please try again in a few minutes.'],
     editorFailed: ['Der Editor konnte nicht geladen werden.', 'Could not load the editor.'],
     editorBuild: ['Bitte baue den Editor mit npm run build.', 'Build the editor with npm run build.'],
     inviteCopied: ['Einladungslink kopiert. Schicke ihn deinem Freund.', 'Invite link copied. Send it to your friend.'],

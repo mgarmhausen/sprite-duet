@@ -1,63 +1,197 @@
 import {randomUUID, randomBytes} from 'node:crypto';
-import {mkdir, readFile, writeFile, rename} from 'node:fs/promises';
+import {appendFile, mkdir, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 const COLORS = ['#7c4dff', '#009e86'];
 const EVENT_TYPES = new Set(['create', 'delete', 'move', 'change', 'var_create', 'var_delete', 'var_rename', 'comment_create', 'comment_delete', 'comment_change', 'comment_move', 'comment_resize']);
+export const ROOM_ID = /^[a-zA-Z0-9_-]{24}$/;
+const LOCK_MS = 8000;
+const MAX_EVENT_BYTES = 256 * 1024;
+const MAX_TARGET_NAME = 100;
+const MAX_SVG_LENGTH = 150000;
+// Fold the append-only log back into the snapshot once it gets this long.
+const COMPACT_AFTER = 500;
 
+const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
+const validName = name => typeof name === 'string' && name.length > 0 && name.length <= MAX_TARGET_NAME;
+
+export function validProject(project) {
+    if (!isObject(project) || !Array.isArray(project.targets)) return false;
+    const {targets} = project;
+    if (targets.length < 1 || targets.length > 2) return false;
+    if (!targets.every(target => isObject(target) && validName(target.name) && isObject(target.blocks))) return false;
+    if (new Set(targets.map(target => target.name)).size !== targets.length) return false;
+    return targets.filter(target => target.isStage === true).length <= 1;
+}
+
+function validEvent(event) {
+    if (!isObject(event) || !EVENT_TYPES.has(event.type)) return false;
+    return Buffer.byteLength(JSON.stringify(event)) <= MAX_EVENT_BYTES;
+}
+
+function cleanPresence(p) {
+    if (!isObject(p) || typeof p.target !== 'string' || ![p.x, p.y, p.scale, p.scrollX, p.scrollY].every(Number.isFinite)) return null;
+    let drag = null;
+    if (p.drag) {
+        const {id, svg, x, y} = p.drag;
+        if (typeof svg !== 'string' || svg.length > MAX_SVG_LENGTH || ![x, y].every(Number.isFinite)) return null;
+        drag = {id: typeof id === 'string' ? id.slice(0, 100) : null, svg, x, y};
+    }
+    return {target: p.target.slice(0, MAX_TARGET_NAME), x: p.x, y: p.y, scale: p.scale, scrollX: p.scrollX, scrollY: p.scrollY, down: !!p.down, drag};
+}
+
+/**
+ * Rooms are stored as a snapshot (`<id>.json`) plus an append-only event log (`<id>.log`, one JSON event per line).
+ * Appending keeps each edit's write small; the log is folded into the snapshot periodically and when a room unloads.
+ */
 export class Rooms {
-    constructor(directory) {
+    constructor(directory, {idleMs = 10 * 60 * 1000} = {}) {
         this.directory = directory;
+        this.idleMs = idleMs;
         this.rooms = new Map();
         this.loads = new Map();
-        this.saveChains = new Map();
+        this.writeChains = new Map();
+        this.stored = null;
+    }
+
+    file(id, extension) { return path.join(this.directory, `${id}.${extension}`); }
+
+    /** Number of rooms on disk. Counted once, then tracked as rooms are created. */
+    async count() {
+        if (this.stored === null) {
+            try {
+                this.stored = (await readdir(this.directory)).filter(name => /^[a-zA-Z0-9_-]{24}\.json$/.test(name)).length;
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+                this.stored = 0;
+            }
+        }
+        return this.stored;
     }
 
     async create() {
+        await this.count();
         const id = randomBytes(18).toString('base64url');
-        const room = {id, project: null, events: [], version: 0, clients: new Map(), locks: new Map()};
+        const room = this.hydrate({id, project: null, events: [], version: 0});
         this.rooms.set(id, room);
-        await this.save(room);
+        await this.snapshot(room);
+        this.stored++;
+        return room;
+    }
+
+    hydrate(stored) {
+        const room = {...stored, clients: new Map(), locks: new Map(), operations: new Map(), inflight: new Map(), logged: 0, issued: stored.version, lastActive: Date.now()};
+        for (const item of room.events) room.operations.set(item.operationId, item.version);
         return room;
     }
 
     async get(id) {
-        if (!/^[a-zA-Z0-9_-]{24}$/.test(id)) return null;
-        if (this.rooms.has(id)) return this.rooms.get(id);
-        if (!this.loads.has(id)) this.loads.set(id, (async () => {
-            try {
-                const stored = JSON.parse(await readFile(path.join(this.directory, `${id}.json`), 'utf8'));
-                const room = {...stored, clients: new Map(), locks: new Map()};
-                this.rooms.set(id, room);
-                return room;
-            } catch (error) {
-                if (error.code === 'ENOENT') return null;
-                throw error;
-            } finally {
-                this.loads.delete(id);
-            }
-        })());
+        if (typeof id !== 'string' || !ROOM_ID.test(id)) return null;
+        const cached = this.rooms.get(id);
+        if (cached) {
+            cached.lastActive = Date.now();
+            return cached;
+        }
+        if (!this.loads.has(id)) this.loads.set(id, this.load(id).finally(() => this.loads.delete(id)));
         return this.loads.get(id);
     }
 
-    async save(room) {
-        const data = JSON.stringify({id: room.id, project: room.project, events: room.events, version: room.version});
-        const previous = this.saveChains.get(room.id) || Promise.resolve();
-        const next = previous.catch(() => {}).then(async () => {
-            await mkdir(this.directory, {recursive: true});
-            const file = path.join(this.directory, `${room.id}.json`);
-            await writeFile(`${file}.tmp`, data);
-            await rename(`${file}.tmp`, file);
+    async load(id) {
+        let stored;
+        try {
+            stored = JSON.parse(await readFile(this.file(id, 'json'), 'utf8'));
+        } catch (error) {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+        }
+        const room = this.hydrate(stored);
+        let log = '';
+        try {
+            log = await readFile(this.file(id, 'log'), 'utf8');
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+        const lines = log.split('\n').filter(Boolean);
+        lines.forEach((line, index) => {
+            let item;
+            try {
+                item = JSON.parse(line);
+            } catch (error) {
+                // A crash can leave a partial last line. It was never acknowledged, so it is safe to drop.
+                if (index === lines.length - 1 && !log.endsWith('\n')) return;
+                throw new Error(`Corrupt event log for room ${id} at line ${index + 1}`, {cause: error});
+            }
+            // Events at or below the snapshot version were already folded in before the log was cleared.
+            if (item.version <= room.version) return;
+            room.events.push(item);
+            room.operations.set(item.operationId, item.version);
+            room.version = item.version;
+            room.logged++;
         });
-        this.saveChains.set(room.id, next);
+        room.issued = room.version;
+        this.rooms.set(id, room);
+        return room;
+    }
+
+    /** Runs disk writes for one room in order. */
+    enqueue(room, task) {
+        const previous = this.writeChains.get(room.id) || Promise.resolve();
+        const next = previous.catch(() => {}).then(task);
+        this.writeChains.set(room.id, next);
+        const cleanup = () => {if (this.writeChains.get(room.id) === next) this.writeChains.delete(room.id);};
+        next.then(cleanup, cleanup);
         return next;
     }
 
+    /** Atomically replaces the snapshot with the full room state, then clears the log. */
+    snapshot(room) {
+        return this.enqueue(room, async () => {
+            const data = JSON.stringify({id: room.id, project: room.project, events: room.events, version: room.version});
+            await mkdir(this.directory, {recursive: true});
+            const file = this.file(room.id, 'json');
+            await writeFile(`${file}.tmp`, data);
+            await rename(`${file}.tmp`, file);
+            if (room.logged) {
+                await rm(this.file(room.id, 'log'), {force: true});
+                room.logged = 0;
+            }
+        });
+    }
+
+    /** Writes an event, then adds it to the room inside the write chain so a snapshot never misses it. */
+    append(room, item) {
+        return this.enqueue(room, async () => {
+            await appendFile(this.file(room.id, 'log'), `${JSON.stringify(item)}\n`);
+            room.events.push(item);
+            room.operations.set(item.operationId, item.version);
+            room.version = item.version;
+            room.logged++;
+        });
+    }
+
+    /** Unloads rooms nobody has used for `idleMs`, folding their logs into the snapshot first. */
+    async evictIdle(now = Date.now()) {
+        for (const room of [...this.rooms.values()]) {
+            if (room.clients.size || now - room.lastActive < this.idleMs) continue;
+            try {
+                if (room.logged) await this.snapshot(room);
+                else await this.writeChains.get(room.id);
+            } catch (error) {
+                console.error('Could not save idle room before unloading it', room.id, error);
+                continue;
+            }
+            if (!room.clients.size && now - room.lastActive >= this.idleMs) this.rooms.delete(room.id);
+        }
+    }
+
+    /** Returns the new client, `null` when the room is full, or `undefined` when the room was unloaded meanwhile. */
     attach(room, socket, name) {
+        if (this.rooms.get(room.id) !== room) return undefined;
         if (room.clients.size >= 2) return null;
         const used = new Set([...room.clients.values()].map(client => client.color));
         const client = {id: randomUUID(), socket, name: String(name || 'Gast').trim().slice(0, 24) || 'Gast', color: COLORS.find(color => !used.has(color)), lastPresence: 0};
         room.clients.set(client.id, client);
+        room.lastActive = Date.now();
         return client;
     }
 
@@ -84,6 +218,7 @@ export class Rooms {
 
     detach(room, client) {
         room.clients.delete(client.id);
+        room.lastActive = Date.now();
         this.release(room, client);
         this.broadcast(room, {type: 'left', id: client.id, participants: this.participants(room)});
     }
@@ -100,11 +235,12 @@ export class Rooms {
 
     async handle(room, client, message) {
         if (!message || typeof message.type !== 'string') return;
+        room.lastActive = Date.now();
         const reply = payload => this.send(client, {...payload, requestId: message.requestId});
         if (message.type === 'init') {
-            if (!room.project && message.project && Array.isArray(message.project.targets) && message.project.targets.length <= 2) {
+            if (!room.project && validProject(message.project)) {
                 room.project = message.project;
-                await this.save(room);
+                await this.snapshot(room);
             }
             reply({type: 'state', project: room.project, events: room.events, version: room.version});
         } else if (message.type === 'sync') {
@@ -112,44 +248,50 @@ export class Rooms {
         } else if (message.type === 'lock') {
             this.expire(room);
             const target = message.target;
-            if (typeof target !== 'string' || !room.project?.targets.some(item => item.name === target)) return reply({type: 'error', code: 'invalidSprite', error: 'Ungültige Figur.'});
+            if (typeof target !== 'string' || !room.project?.targets.some(item => item.name === target)) return reply({type: 'error', code: 'invalidSprite'});
             const lock = room.locks.get(target);
             const granted = !lock || lock.owner === client.id;
-            if (granted) room.locks.set(target, {owner: client.id, until: Date.now() + 8000});
+            if (granted) room.locks.set(target, {owner: client.id, until: Date.now() + LOCK_MS});
             reply({type: 'lock-result', granted, target});
             this.broadcast(room, {type: 'locks', locks: this.locks(room)});
         } else if (message.type === 'unlock') {
             this.release(room, client, message.target);
         } else if (message.type === 'event') {
             const {event, target, operationId} = message;
-            const duplicate = room.events.find(item => item.operationId === operationId);
-            if (duplicate) return reply({type: 'ack', version: duplicate.version, operationId});
+            if (typeof operationId !== 'string' || !operationId || operationId.length > 100) return reply({type: 'rejected', code: 'unsupportedEdit'});
+            // A retry of an operation that is still being written waits for that write instead of storing it twice.
+            // Await only when needed: any await here would let a concurrent retry slip past these checks.
+            const pending = room.inflight.get(operationId);
+            if (pending) await pending.catch(() => {});
+            if (room.operations.has(operationId)) return reply({type: 'ack', version: room.operations.get(operationId), operationId});
+            // Locks only exist for targets in the project, so this also validates the target.
             const lock = room.locks.get(target);
-            if (!lock || lock.owner !== client.id || lock.until < Date.now()) return reply({type: 'rejected', code: 'busy', error: 'Die Figur wird gerade vom anderen Kind bearbeitet.'});
-            if (!event || !EVENT_TYPES.has(event.type) || typeof operationId !== 'string' || operationId.length > 100) return reply({type: 'rejected', code: 'unsupportedEdit', error: 'Diese Aktion wird im Prototyp noch nicht geteilt.'});
-            const item = {target, event, operationId, actor: client.id, version: room.version + 1};
-            room.events.push(item);
-            room.version = item.version;
-            lock.until = Date.now() + 8000;
+            if (!lock || lock.owner !== client.id || lock.until < Date.now()) return reply({type: 'rejected', code: 'busy'});
+            if (!validEvent(event)) return reply({type: 'rejected', code: 'unsupportedEdit'});
+            // Versions are issued synchronously so concurrent writes never share one. A failed write leaves a gap, which is harmless.
+            const item = {target, event, operationId, actor: client.id, version: ++room.issued};
+            const write = this.append(room, item);
+            room.inflight.set(operationId, write);
             try {
-                await this.save(room);
+                await write;
             } catch (error) {
                 console.error('Could not persist room event', room.id, error);
-                reply({type: 'error', code: 'saveFailed', error: 'Speichern fehlgeschlagen. Bitte Verbindung prüfen.'});
+                reply({type: 'error', code: 'saveFailed'});
                 return;
+            } finally {
+                room.inflight.delete(operationId);
             }
+            lock.until = Date.now() + LOCK_MS;
             this.broadcast(room, {type: 'event', ...item}, client.id);
             reply({type: 'ack', version: item.version, operationId});
+            if (room.logged >= COMPACT_AFTER) this.snapshot(room).catch(error => console.error('Could not compact room log', room.id, error));
         } else if (message.type === 'presence') {
             const now = Date.now();
             if (now - client.lastPresence < 20 && message.presence) return;
             client.lastPresence = now;
-            const p = message.presence;
-            if (!p) return this.broadcast(room, {type: 'presence', id: client.id, presence: null}, client.id);
-            if (typeof p.target !== 'string' || ![p.x, p.y, p.scale, p.scrollX, p.scrollY].every(Number.isFinite)) return;
-            if (p.drag && (typeof p.drag.svg !== 'string' || p.drag.svg.length > 150000 || ![p.drag.x, p.drag.y].every(Number.isFinite))) return;
-            const presence = {target: p.target.slice(0, 100), x: p.x, y: p.y, scale: p.scale, scrollX: p.scrollX, scrollY: p.scrollY, down: !!p.down, drag: p.drag || null};
-            this.broadcast(room, {type: 'presence', id: client.id, presence}, client.id);
+            if (!message.presence) return this.broadcast(room, {type: 'presence', id: client.id, presence: null}, client.id);
+            const presence = cleanPresence(message.presence);
+            if (presence) this.broadcast(room, {type: 'presence', id: client.id, presence}, client.id);
         }
     }
 }

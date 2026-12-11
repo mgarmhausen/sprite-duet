@@ -10,9 +10,17 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 - GitHub Actions CI that runs ESLint and the server tests.
 - ESLint configuration and `npm run lint`.
 - `.editorconfig`.
+- Server limits on room creation: `ROOMS_PER_ADDRESS` per client address within 10 minutes (HTTP 429) and `MAX_ROOMS` in total (HTTP 503). `TRUST_PROXY=1` reads the client address from `X-Forwarded-For`.
+- Content-Security-Policy and Cross-Origin-Opener-Policy headers.
+- Idle rooms are unloaded from memory after 10 minutes.
 
 ### Changed
 
+- Room edits are appended to a per-room log instead of rewriting the whole room file for every edit. Existing room files load unchanged.
+- The server validates the structure of the starter project, limits single edits to 256 KB, and forwards only known presence fields.
+- Concurrent retries of the same edit are stored once.
+- Malformed URLs return 400, and unsupported methods return 405.
+- Server error replies carry only a code, which the client translates.
 - `public/style.css` is now formatted for readability.
 - `package.json` declares the required Node.js version and repository metadata.
 

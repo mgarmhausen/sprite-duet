@@ -38,6 +38,16 @@ HOST=0.0.0.0 npm start
 
 On both computers, open `http://<server-lan-ip>:4173` so the invite link points to an address both can reach. Windows may ask you to allow local network access. Set `PORT` to use a different port. To collaborate from separate households, deploy the app to a server with HTTPS.
 
+### Server settings
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HOST` | `127.0.0.1` | Address to listen on. |
+| `PORT` | `4173` | Port to listen on. |
+| `MAX_ROOMS` | `10000` | Maximum number of rooms stored in `data/`. New rooms are refused with HTTP 503 once it is reached. |
+| `ROOMS_PER_ADDRESS` | `30` | Rooms one client address may create within 10 minutes. Further requests get HTTP 429. |
+| `TRUST_PROXY` | unset | Set to `1` behind a reverse proxy so the room limit uses the last `X-Forwarded-For` address instead of the proxy's. |
+
 ## Features
 
 - The home page, join dialog, and editor are available in English and German. The app starts in German when the browser prefers German and in English otherwise. It remembers your choice. Changing languages in the editor waits for pending saves before reopening the same room.
@@ -45,7 +55,7 @@ On both computers, open `http://<server-lan-ip>:4173` so the invite link points 
 - Named, color-coded cursors update up to 25 times per second while moving. Drag previews include new blocks from the palette. The app sanitizes SVG previews before displaying them.
 - Workspace coordinates keep previews aligned at different zoom levels and scroll positions. You can also follow the other person's view.
 - A short server-side reservation gives one person edit access to the sprite at a time. It clears when editing ends, the connection closes, or the reservation expires.
-- The server records block edits in order, confirms them after writing to disk, and recognizes duplicate operations. The room restores from its starter project and event log after a reload, reconnect, or server restart.
+- The server records block edits in order, confirms them after writing to disk, and recognizes duplicate operations, including retries that arrive while the first attempt is still being saved. The room restores from its starter project and event log after a reload, reconnect, or server restart.
 - Export your project as an `.sb3` file or download the application's source code.
 
 ## Prototype scope
@@ -56,12 +66,12 @@ Participants take turns editing the sprite and can watch each other's work as it
 
 Editing pauses when the connection drops. Reconnecting restores the last confirmed state, so an unconfirmed edit may be lost. Undo uses Scratch's local history. Offline collaboration, version restore, and resolving concurrent undo operations are outside the current scope.
 
-Anyone with the room link can join. Room files are stored under `data/` on the server. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard, invite revocation, or production hosting safeguards. The bundled Scratch editor may still use upstream resources or services.
+Anyone with the room link can join. Room files are stored under `data/` on the server. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard or invite revocation. The server limits room creation, unloads idle rooms from memory, and sends a Content-Security-Policy, but it is not hardened for public hosting. The bundled Scratch editor may still use upstream resources or services.
 
 ## Architecture
 
 - `server/index.mjs` serves files and creates rooms. The WebSocket endpoint checks the browser's origin.
-- `server/rooms.mjs` manages participants, reservations, presence, and the event log. It saves room state by atomically replacing JSON files.
+- `server/rooms.mjs` manages participants, reservations, presence, and the event log. Each room is stored as a snapshot (`<id>.json`, replaced atomically) plus an append-only log (`<id>.log`, one JSON event per line), so saving an edit only appends a line. The log is folded into the snapshot every 500 events and when an idle room is unloaded. Rooms nobody has used for 10 minutes are unloaded from memory and reload from disk on the next visit.
 - `public/app.js` embeds the standalone Scratch editor and provides the room interface.
 - `public/i18n.js` contains the English and German interface text.
 - `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.

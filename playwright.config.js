@@ -21,7 +21,8 @@ export default defineConfig({
     webServer: {
         command: 'node server/index.mjs',
         url: `${baseURL}/api/health`,
-        env: {PORT: port},
+        // Every test creates rooms from the same address, so lift the per-address limit.
+        env: {PORT: port, ROOMS_PER_ADDRESS: '10000'},
         reuseExistingServer: true,
         timeout: 15000
     }

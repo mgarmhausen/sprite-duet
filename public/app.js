@@ -51,7 +51,7 @@ if (!room) {
         button.disabled = true;
         try {
             const response = await fetch('/api/rooms', {method: 'POST'});
-            if (!response.ok) throw new Error(t('createFailed'));
+            if (!response.ok) throw new Error(t(response.status === 429 ? 'tooManyRooms' : 'createFailed'));
             const data = await response.json();
             location.href = data.path;
         } catch (error) {toast(error.message); button.disabled = false;}
