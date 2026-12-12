@@ -1,6 +1,7 @@
 import {createHash, randomUUID, randomBytes} from 'node:crypto';
 import {appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {SHARED_EXTENSIONS} from '../public/extensions.js';
 
 const COLORS = ['#7c4dff', '#009e86'];
 const EVENT_TYPES = new Set(['create', 'delete', 'move', 'change', 'var_create', 'var_delete', 'var_rename', 'comment_create', 'comment_delete', 'comment_change', 'comment_move', 'comment_resize']);
@@ -36,6 +37,7 @@ export function validProject(project) {
     if (targets.length < 1 || targets.length > MAX_TARGETS) return false;
     if (!targets.every(target => isObject(target) && validName(target.name) && isObject(target.blocks))) return false;
     if (new Set(targets.map(target => target.name)).size !== targets.length) return false;
+    if (project.extensions !== undefined && !(Array.isArray(project.extensions) && project.extensions.every(id => SHARED_EXTENSIONS.has(id)))) return false;
     return targets.filter(target => target.isStage === true).length <= 1;
 }
 
@@ -92,6 +94,7 @@ function checkOperation(room, operation) {
     if (!isObject(operation) || Buffer.byteLength(JSON.stringify(operation)) > MAX_OPERATION_BYTES) return {error: 'unsupportedEdit'};
     const {targets} = room;
     const {type, target} = operation;
+    if (type === 'extension-add') return SHARED_EXTENSIONS.has(operation.id) ? {lock: null} : {error: 'unsupportedEdit'};
     if (type === 'sprite-add') {
         const {sprite} = operation;
         const valid = isObject(sprite) && sprite.isStage !== true && freeName(targets, sprite.name) && isObject(sprite.blocks) &&

@@ -57,13 +57,14 @@ On both computers, open `http://<server-lan-ip>:4173` so the invite link points 
 - Workspace coordinates keep previews aligned at different zoom levels and scroll positions. You can also follow the other person's view.
 - Projects can have several sprites and the stage. Add sprites from the Scratch library, with "Surprise", by painting, or by uploading a file, duplicate, rename, reorder, and delete them, change their position, size, and direction, and drop scripts onto another sprite or the stage. The other person sees each change right away and keeps working on the sprite they had open.
 - Costumes, sounds, and backdrops are shared: painting, uploading, recording, choosing from the libraries, editing sounds, duplicating, renaming, reordering, and deleting. New files are stored with the room on the server.
+- The Pen, Music, and Makey Makey extensions are shared: when one person adds one, both get its blocks. Extensions that turn on the camera (video and face sensing), need Scratch's online services (text to speech, translate), or need hardware are not offered, because loading them in the other browser would act on the other person's computer.
 - Both people can edit different sprites, or a sprite and the stage, at the same time. A short server-side reservation gives one person edit access to each sprite at a time. It clears when editing ends, the connection closes, or the reservation expires.
 - The server records block edits in order, confirms them after writing to disk, and recognizes duplicate operations, including retries that arrive while the first attempt is still being saved. The room restores from its starter project and event log after a reload, reconnect, or server restart.
 - Export your project as an `.sb3` file or download the application's source code.
 
 ## Prototype scope
 
-Both participants can edit the scripts, costumes, and sounds of every sprite and the stage, and manage the sprites themselves. Project import, extensions, the backpack, and Scratch accounts are outside the current scope. Which costume a sprite shows is not shared, because each browser runs the project separately. Custom blocks ("My Blocks") are not reliably shared yet.
+Both participants can edit the scripts, costumes, and sounds of every sprite and the stage, and manage the sprites themselves. Project import, the extensions listed above as not offered, the backpack, and Scratch accounts are outside the current scope. Which costume a sprite shows is not shared, because each browser runs the project separately. Custom blocks ("My Blocks") are not reliably shared yet.
 
 Participants take turns editing each sprite, including its costumes and sounds, and can watch each other's work as it happens. The reservation passes automatically. The green flag runs the project separately in each browser, with its own keyboard input, stage state, and random values. Changes to block fields are shared when confirmed.
 
@@ -79,7 +80,8 @@ Anyone with the room link can join. Room files are stored under `data/` on the s
 - `public/i18n.js` contains the English and German interface text.
 - `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.
 - `public/asset-sync.js` shares costumes, sounds, and backdrops. After a change, it compares each sprite's list of costumes and sounds with the last shared state. If a list differs, it uploads new files to the room's asset store and sends the whole list. The other browser reuses the files it already has and loads the rest from the store, which the editor checks before Scratch's asset service.
-- `public/sprite-sync.js` shares sprite changes. It wraps the Scratch VM methods the editor calls to add, duplicate, delete, rename, reorder, and move sprites and to share blocks with another sprite, and it replays the other person's changes.
+- `public/extensions.js` lists the extensions both browsers load together. The server and the client use the same list.
+- `public/sprite-sync.js` shares sprite changes and extension loads. It wraps the Scratch VM methods the editor calls to add, duplicate, delete, rename, reorder, and move sprites and to share blocks with another sprite, and it replays the other person's changes.
 - `scripts/build-editor.mjs` builds the editor and exposes its workspace to the app. `scripts/package-source.mjs` creates the source archive.
 
 The app keeps presence updates separate from saved edits. The recipient displays the preview as an overlay. Shared Scratch events update the project itself. Cursor and preview movements are smoothed between updates. The app samples the block position after Blockly processes the pointer event so the cursor and preview reflect the same movement.
@@ -113,7 +115,7 @@ npm test
 npm run test:browser
 ```
 
-Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, the asset store, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, painting and uploading costumes, sharing sounds and backdrops, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
+Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, the asset store, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, painting and uploading costumes, sharing sounds and backdrops, adding extensions, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
 
 The browser suite uses a running server on port 4173 or starts one if needed. In CI (`CI` set), it always starts its own server and retries a failed test once. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
 

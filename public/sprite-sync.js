@@ -4,6 +4,8 @@
 // Targets are identified by name, because Scratch does not save target IDs. Every client applies the operations in the
 // same order, so names stay consistent across browsers.
 
+import {SHARED_EXTENSIONS} from './extensions.js';
+
 const INFO_KEYS = ['x', 'y', 'direction', 'size', 'visible', 'draggable', 'rotationStyle'];
 // Position changes while dragging a sprite on the stage arrive many times per second; send the final state.
 const INFO_DELAY_MS = 250;
@@ -100,6 +102,18 @@ export function installSpriteSync(client) {
         client.assets.rebase(target);
         client.sendOperation({type: 'sprite-add', sprite: serializeStable(vm, target.id)}, null, () => client.assets.upload(files));
     }
+
+    // The editor, sprite loading and block sharing all load extensions through this method.
+    const {extensionManager} = vm;
+    const loadExtension = extensionManager.loadExtensionURL.bind(extensionManager);
+    extensionManager.loadExtensionURL = id => {
+        if (!SHARED_EXTENSIONS.has(id)) {
+            if (local()) client.toast(client.t('extensionUnavailable'));
+            return Promise.reject(new Error(`Extension is not shared: ${id}`));
+        }
+        if (!local() || extensionManager.isExtensionLoaded(id)) return loadExtension(id);
+        return loadExtension(id).then(() => client.sendOperation({type: 'extension-add', id}));
+    };
 
     vm.setEditingTarget = targetId => {
         lastSwitch = targetId;
@@ -227,6 +241,7 @@ export function installSpriteSync(client) {
     /** Applies a remote operation using the VM's original methods, so it is not sent again. */
     return async function applyOperation(operation) {
         if (operation.type === 'sprite-add') return applyAdd(operation.sprite);
+        if (operation.type === 'extension-add') return loadExtension(operation.id);
         const target = byName(operation.target);
         if (!target) throw new Error(`Missing sprite: ${operation.target}`);
         if (operation.type === 'sprite-delete') original.deleteSprite(target.id);
