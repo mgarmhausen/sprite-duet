@@ -201,19 +201,24 @@ async function boot(name) {
         if (!client.ready) return toast(t('waitConnection'));
         $('#import-file').click();
     });
+    // The file waiting for confirmation. The choice is read from the button that submits the dialog, which happens
+    // during the click: the dialog's close event is queued and can arrive after the dialog was opened again.
+    let chosenFile = null;
+    const importDialog = $('#import-dialog');
     $('#import-file').addEventListener('change', () => {
         const file = $('#import-file').files[0];
         $('#import-file').value = '';
         if (!file) return;
+        chosenFile = file;
         $('#import-text').textContent = t('importText', {name: file.name});
-        const dialog = $('#import-dialog');
-        dialog.returnValue = '';
-        dialog.addEventListener('close', async () => {
-            if (dialog.returnValue !== 'load') return;
-            $('#import').disabled = true;
-            try {await client.importProject(file);} finally {$('#import').disabled = false;}
-        }, {once: true});
-        dialog.showModal();
+        importDialog.showModal();
+    });
+    importDialog.querySelector('form').addEventListener('submit', async event => {
+        const file = chosenFile;
+        chosenFile = null;
+        if (!file || event.submitter?.value !== 'load') return;
+        $('#import').disabled = true;
+        try {await client.importProject(file);} finally {$('#import').disabled = false;}
     });
     $('#follow').addEventListener('click', () => {
         client.setFollowing(!client.following);
