@@ -857,8 +857,8 @@ h1 .idea-line {
     filter: none;
 }
 
-/* Sprites, the stage, code, costumes, sounds and backdrops are shared. Hide project menus, extensions and the backpack. */
-.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="extension-button_extension-button-container"], .in-studio [class*="backpack_backpack-container"] {
+/* Sprites, the stage, code, costumes, sounds, backdrops and some extensions are shared. Hide project menus and the backpack. */
+.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="backpack_backpack-container"] {
     display: none!important;
 }
 
@@ -964,4 +964,9 @@ h1 .idea-line {
     .studio-note {
         padding: 7px 12px;
     }
+}
+
+/* Extensions that are not shared (see public/extensions.js): camera, online services and hardware. */
+.in-studio button#videoSensing, .in-studio button#faceSensing, .in-studio button#text2speech, .in-studio button#translate, .in-studio button#microbit, .in-studio button#gdxfor, .in-studio button#ev3, .in-studio button#boost, .in-studio button#wedo2 {
+    display: none!important;
 }

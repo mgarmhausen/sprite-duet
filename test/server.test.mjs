@@ -4,7 +4,7 @@ import {appendFile, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile} fr
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Rooms, SNAPSHOT_AFTER} from '../server/rooms.mjs';
+import {Rooms, SNAPSHOT_AFTER, validProject} from '../server/rooms.mjs';
 import {WebSocket} from 'ws';
 import {once} from 'node:events';
 import {createApp, createRateLimiter, createTokenBucket, missingBuildFiles} from '../server/index.mjs';
@@ -426,4 +426,19 @@ test('costume and sound lists are shared while holding the reservation and check
         assert.equal(reply(first, requestId).type, 'rejected', requestId);
     }
     assert.equal(room.events.length, 1);
+});
+
+test('only shared extensions can be added, and projects may only list shared extensions', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    await rooms.handle(room, first, {type: 'operation', operationId: 'pen', requestId: 'pen', operation: {type: 'extension-add', id: 'pen'}});
+    assert.equal(reply(first, 'pen').type, 'ack');
+    assert.equal(second.socket.messages.find(message => message.type === 'event').operation.id, 'pen');
+    for (const id of ['videoSensing', 'text2speech', 'https://example.com/extension.js', undefined]) {
+        await rooms.handle(room, first, {type: 'operation', operationId: String(id), requestId: String(id), operation: {type: 'extension-add', id}});
+        assert.equal(reply(first, String(id)).code, 'unsupportedEdit', String(id));
+    }
+    assert.equal(room.events.length, 1);
+    assert.equal(validProject({...project, extensions: ['pen', 'music']}), true);
+    assert.equal(validProject({...project, extensions: ['videoSensing']}), false);
+    assert.equal(validProject({...project, extensions: 'pen'}), false);
 });

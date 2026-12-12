@@ -78,6 +78,7 @@ const messages = {
     invalidSprite: ['Ungültige Figur.', 'Invalid sprite.'],
     assetUploadFailed: ['Eine Datei konnte nicht gespeichert werden.', 'A file could not be saved.'],
     assetQuota: ['Dieses Projekt hat keinen Platz mehr für weitere Kostüme oder Klänge.', 'This project has no room for more costumes or sounds.'],
+    extensionUnavailable: ['Diese Erweiterung kann in SpriteDuet noch nicht gemeinsam benutzt werden.', 'This extension cannot be used together in SpriteDuet yet.'],
     tooManySprites: ['Dieses Projekt hat schon so viele Figuren, wie möglich sind.', 'This project already has as many sprites as it can hold.'],
     unsupportedEdit: ['Diese Aktion wird im Prototyp noch nicht geteilt.', 'This action is not shared in the prototype yet.'],
     saveFailed: ['Die Aktion konnte nicht gespeichert werden.', 'Could not save your change.'],
