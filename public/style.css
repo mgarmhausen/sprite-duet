@@ -857,8 +857,8 @@ h1 .idea-line {
     filter: none;
 }
 
-/* This prototype shares code on the existing sprite and stage. Hide unsupported asset and project mutation controls. */
-.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="sprite-info_sprite-info"], .in-studio [class*="sprite-selector_add-button"], .in-studio [class*="stage-selector_add-button"], .in-studio [class*="sprite-selector-item_delete-button"], .in-studio [class*="stage-selector_delete-button"], .in-studio [class*="extension-button_extension-button-container"], .in-studio [class*="backpack_backpack-container"] {
+/* Sprites, the stage and their code are shared. Costumes, sounds and backdrops are not yet, so hide the controls that change them. */
+.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="stage-selector_add-button"], .in-studio [class*="stage-selector_delete-button"], .in-studio [class*="extension-button_extension-button-container"], .in-studio [class*="backpack_backpack-container"] {
     display: none!important;
 }
 
@@ -870,8 +870,9 @@ h1 .idea-line {
     display: none!important;
 }
 
-.in-studio [class*="sprite-selector-item_sprite-name"] {
-    pointer-events: none;
+/* New sprites come from the library or "Surprise". Painting and uploading need shared costumes, so they stay hidden. */
+.in-studio [class*="sprite-selector_add-button"] [class*="action-menu_more-buttons"] > li:nth-child(1), .in-studio [class*="sprite-selector_add-button"] [class*="action-menu_more-buttons"] > li:nth-child(3) {
+    display: none!important;
 }
 
 .in-studio [class*="gui_body-wrapper"] {
@@ -880,14 +881,6 @@ h1 .idea-line {
 
 .in-studio .blocklySvg {
     background: #fafafe!important;
-}
-
-.in-studio [class*="sprite-selector_sprite-wrapper"] {
-    pointer-events: none;
-}
-
-.in-studio [class*="stage-selector_stage-selector"] {
-    pointer-events: none;
 }
 
 @media (max-width:1050px) {

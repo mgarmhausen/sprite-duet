@@ -6,6 +6,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Added
 
+- Shared sprites and stage: both people can add sprites from the library or with "Surprise", duplicate, rename, reorder, and delete them, change their position, size, and direction, drop scripts onto another sprite or the stage, and edit the stage's scripts. Different sprites can be edited at the same time. The server checks each sprite change against the project's current sprites.
 - Contributing guide, security policy, code of conduct, and issue and pull request templates.
 - GitHub Actions CI that runs ESLint, the server tests, and the browser tests. The browser job caches the Scratch editor build.
 - ESLint configuration and `npm run lint`.
@@ -21,6 +22,8 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Changed
 
+- The Content-Security-Policy allows images and requests from Scratch's public asset service for the sprite library.
+- Sprites and project snapshots are sent with the IDs of their number, text, and variable blocks, so both browsers keep the same IDs. Before, a project snapshot gave those blocks new IDs when loaded, and later field changes could miss them.
 - Room edits are appended to a per-room log instead of rewriting the whole room file for every edit. Existing room files load unchanged.
 - The server validates the structure of the starter project, limits single edits to 256 KB, and forwards only known presence fields.
 - Concurrent retries of the same edit are stored once.

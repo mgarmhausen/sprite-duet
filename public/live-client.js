@@ -1,3 +1,5 @@
+import {installSpriteSync, serializeStable} from './sprite-sync.js';
+
 const SHARED_EVENTS = new Set(['create', 'delete', 'move', 'change', 'var_create', 'var_delete', 'var_rename', 'comment_create', 'comment_delete', 'comment_change', 'comment_move', 'comment_resize']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ALLOWED_TAGS = new Set(['g', 'path', 'rect', 'text', 'tspan', 'circle', 'ellipse', 'polygon', 'polyline', 'line']);
@@ -23,6 +25,7 @@ export class LiveClient {
     constructor({room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, toast, t}) {
         Object.assign(this, {room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, toast, t});
         this.pending = new Map();
+        this.lockRequests = new Map();
         this.participants = [];
         this.locks = [];
         this.remotes = new Map();
@@ -39,6 +42,7 @@ export class LiveClient {
         this.shell = document.querySelector('#editor-shell');
         this.onLocalEvent = this.onLocalEvent.bind(this);
         workspace.addChangeListener(this.onLocalEvent);
+        this.applyOperation = installSpriteSync(this);
         this.installPointers();
         this.frame = requestAnimationFrame(() => this.animate());
         this.pulse = setInterval(() => {
@@ -53,7 +57,7 @@ export class LiveClient {
     target() { return this.vm.editingTarget?.getName() || ''; }
     setFollowing(value) {this.following = value; this.onFollowChange(value);}
     editingField() { return !!document.querySelector('.blocklyWidgetDiv input:focus, .blocklyDropDownDiv input:focus'); }
-    ownedLock() { return this.locks.some(lock => lock.target === this.target() && lock.owner === this.id); }
+    ownedLock() { return this.locks.some(lock => lock.owner === this.id); }
     blocked() { return this.locks.find(lock => lock.target === this.target() && lock.owner !== this.id); }
 
     connect() {
@@ -125,7 +129,7 @@ export class LiveClient {
             } else this.onActivity(this.participants.length === 2 ? this.t('bothHere') : this.t('autosaveHint'));
         } else if (message.type === 'event') {
             if (!this.ready) {this.buffered ||= []; this.buffered.push(message); return;}
-            this.applyEvent(message);
+            await this.applyItem(message);
             this.version = Math.max(this.version, message.version);
         } else if (message.type === 'full') {
             this.onStatus(this.t('full'), false);
@@ -137,7 +141,7 @@ export class LiveClient {
     }
 
     async initialize() {
-        const initial = JSON.parse(this.vm.toJSON());
+        const initial = serializeStable(this.vm);
         const sprite = initial.targets.find(target => !target.isStage);
         // Only the first visitor's seed is accepted by the server.
         if (!Object.keys(sprite.blocks).length) {
@@ -167,9 +171,9 @@ export class LiveClient {
             await this.vm.loadProject(JSON.stringify(state.project));
             // Workspace updates load XML and flush asynchronously.
             await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 60)));
-            for (const event of state.events) this.applyEvent(event);
+            for (const event of state.events) await this.applyItem(event);
             this.version = state.version;
-            for (const event of this.buffered || []) if (event.version > state.version) {this.applyEvent(event); this.version = event.version;}
+            for (const event of this.buffered || []) if (event.version > state.version) {await this.applyItem(event); this.version = event.version;}
             this.buffered = [];
             this.workspace.clearUndo();
             this.ready = true;
@@ -184,19 +188,21 @@ export class LiveClient {
         for (const id of this.remotes.keys()) if (!participants.some(person => person.id === id)) this.removeRemote(id);
     }
 
-    async acquire() {
-        if (this.lockRequest) return this.lockRequest;
-        this.lockRequest = this.request({type: 'lock', target: this.target()}).then(result => {
+    /** Reserves a sprite (or the stage) for editing. Defaults to the one shown in the editor. */
+    async acquire(target = this.target()) {
+        if (this.lockRequests.has(target)) return this.lockRequests.get(target);
+        const request = this.request({type: 'lock', target}).then(result => {
             if (!result.granted) throw new Error(this.t('busy'));
             return result;
-        }).finally(() => {this.lockRequest = null;});
-        return this.lockRequest;
+        }).finally(() => this.lockRequests.delete(target));
+        this.lockRequests.set(target, request);
+        return request;
     }
 
     scheduleRelease() {
         clearTimeout(this.releaseTimer);
         this.releaseTimer = setTimeout(() => {
-            if (!this.down && !this.editingField()) this.queue.then(() => {if (!this.down) this.send({type: 'unlock', target: this.target()});});
+            if (!this.down && !this.editingField()) this.queue.then(() => {if (!this.down) this.send({type: 'unlock'});});
         }, 550);
     }
 
@@ -210,11 +216,21 @@ export class LiveClient {
         }
         if (!this.ready || this.replaying || event.isUiEvent || !SHARED_EVENTS.has(event.type)) return;
         if (event.type === 'change' && event.element === 'mutation' && !event.blockId) return;
-        const payload = {type: 'event', target: this.target(), operationId: crypto.randomUUID(), event: event.toJson()};
+        const target = this.target();
+        this.save({type: 'event', target, operationId: crypto.randomUUID(), event: event.toJson()}, target);
+    }
+
+    /** Sends a sprite operation. `lockTarget` names the sprite it needs reserved, if any. */
+    sendOperation(operation, lockTarget) {
+        this.save({type: 'operation', operationId: crypto.randomUUID(), operation}, lockTarget);
+    }
+
+    /** Saves edits in order. A refused edit means this browser is out of step, so it reloads the room's state. */
+    save(payload, lockTarget) {
         this.onStatus(this.t('saving'));
         this.queue = this.queue.then(async () => {
             if (!this.ready) throw new Error(this.t('waitConnection'));
-            await this.acquire();
+            if (lockTarget) await this.acquire(lockTarget);
             const ack = await this.request(payload);
             this.version = Math.max(this.version, ack.version);
             this.onStatus(this.t('saved'));
@@ -238,9 +254,19 @@ export class LiveClient {
         this.snapshotPending = true;
         this.queue = this.queue.then(async () => {
             if (!this.ready) return;
-            const project = JSON.parse(this.vm.toJSON());
+            const project = serializeStable(this.vm);
             await this.request({type: 'snapshot', version: this.version, project});
         }).catch(error => console.warn('Project snapshot was not saved', error)).finally(() => {this.snapshotPending = false;});
+    }
+
+    /** Applies a stored block event or sprite operation from the other participant or the room's history. */
+    async applyItem(item) {
+        if (!item.operation) return this.applyEvent(item);
+        const replaying = this.replaying;
+        this.replaying = true;
+        try {
+            await this.applyOperation(item.operation);
+        } finally {this.replaying = replaying;}
     }
 
     applyEvent(item) {
@@ -284,6 +310,11 @@ export class LiveClient {
         document.addEventListener('pointerdown', event => {
             if (!this.shell.contains(event.target)) return;
             this.setFollowing(false);
+            // Only the code area belongs to the shown sprite; the stage and sprite list stay usable.
+            if (!event.target.closest('.injectionDiv')) {
+                if (!this.ready) {event.preventDefault(); event.stopImmediatePropagation(); this.toast(this.t('connecting'));}
+                return;
+            }
             if (!this.ready || this.blocked()) {
                 event.preventDefault();
                 event.stopImmediatePropagation();
