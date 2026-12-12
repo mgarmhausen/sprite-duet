@@ -6,6 +6,8 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Added
 
+- The project title can be edited by both people in the header. It is kept with the room, shown in the browser tab, and names the downloaded `.sb3` file.
+- Loading a Scratch 3 file (`.sb3`) replaces the project for both people after a confirmation. Its costumes and sounds are uploaded to the room. The server accepts it only while the other person is not editing, and the file may only use shared extensions. Edits made against the replaced project are refused.
 - Custom blocks can be edited by both people: adding or changing inputs reaches the other browser, also after a project snapshot or reload. Variables and lists keep their scope (for this sprite only or for all sprites) in both browsers.
 - Shared extensions: adding Pen, Music, or Makey Makey loads it in both browsers. Extensions that use the camera, online services, or hardware are hidden in the extension library and refused, and the server accepts only shared extensions in operations and project snapshots.
 - Shared costumes, sounds, and backdrops: painting, uploading, recording, the libraries, sound editing, duplicating, renaming, reordering, and deleting. Painting and uploading sprites are available again. Files are stored per room on the server under their MD5 (`PUT`/`GET /api/rooms/<id>/assets/<md5>.<ext>`, up to 10 MB each and 200 MB per room) and are deleted with the room.
@@ -25,6 +27,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Changed
 
+- WebSocket messages may be up to 4 MB plus overhead, so an imported project fits in one message.
 - Undo reverts only your own edits: once the other person changes the sprite you are looking at, your undo history for it starts over.
 - An edit the code area cannot apply step by step is applied to the VM, and the code area reloads from it, instead of stopping collaboration.
 - The Content-Security-Policy allows images and requests from Scratch's public asset service for the sprite library.

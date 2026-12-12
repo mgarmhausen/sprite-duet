@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {WebSocketServer} from 'ws';
-import {Rooms, ROOM_ID, MAX_ASSET_BYTES} from './rooms.mjs';
+import {Rooms, ROOM_ID, MAX_ASSET_BYTES, MAX_PROJECT_BYTES} from './rooms.mjs';
 import {translate} from '../public/i18n.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -215,7 +215,7 @@ export function createApp({
             res.end();
         }
     });
-    const wss = new WebSocketServer({noServer: true, maxPayload: 1024 * 1024});
+    const wss = new WebSocketServer({noServer: true, maxPayload: MAX_PROJECT_BYTES + 64 * 1024});
     server.on('upgrade', async (req, socket, head) => {
         try {
             const url = new URL(req.url, 'http://localhost');

@@ -492,6 +492,28 @@ body.in-studio {
     white-space: nowrap;
 }
 
+#project-title {
+    font: inherit;
+    color: inherit;
+    width: 22ch;
+    padding: 2px 5px;
+    margin: -3px -6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    text-overflow: ellipsis;
+}
+
+#project-title:hover {
+    border-color: #e7e5ee;
+}
+
+#project-title:focus {
+    border-color: var(--purple);
+    background: #fff;
+    outline: none;
+}
+
 .project-title>span {
     display: block;
     font-weight: 400;
@@ -774,6 +796,12 @@ dialog input {
 
 dialog .button {
     margin-top: 7px;
+}
+
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
 }
 
 dialog small {

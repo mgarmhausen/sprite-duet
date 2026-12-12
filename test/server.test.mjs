@@ -9,6 +9,13 @@ import {WebSocket} from 'ws';
 import {once} from 'node:events';
 import {createApp, createRateLimiter, createTokenBucket, missingBuildFiles} from '../server/index.mjs';
 
+// Clients send the project epoch with every edit and snapshot. Tests that are not about epochs send the current one.
+const handle = Rooms.prototype.handle;
+Rooms.prototype.handle = function (room, client, message) {
+    const edit = ['event', 'operation', 'snapshot'].includes(message?.type) && !Object.hasOwn(message, 'epoch');
+    return handle.call(this, room, client, edit ? {...message, epoch: room.epoch} : message);
+};
+
 const socket = () => ({readyState: 1, messages: [], send(data) {this.messages.push(JSON.parse(data));}});
 const project = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Sprite1', isStage: false, blocks: {}}]};
 async function fixture(t) {
@@ -441,4 +448,84 @@ test('only shared extensions can be added, and projects may only list shared ext
     assert.equal(validProject({...project, extensions: ['pen', 'music']}), true);
     assert.equal(validProject({...project, extensions: ['videoSensing']}), false);
     assert.equal(validProject({...project, extensions: 'pen'}), false);
+});
+
+test('the project title is shared, checked and kept', async t => {
+    const {rooms, room, first, second, directory} = await fixture(t);
+    assert.equal(room.title, null);
+    await rooms.handle(room, first, {type: 'operation', operationId: 'title', requestId: 'title', operation: {type: 'project-title', title: 'Space race'}});
+    assert.equal(reply(first, 'title').type, 'ack');
+    assert.equal(second.socket.messages.find(message => message.type === 'event').operation.title, 'Space race');
+    for (const title of ['', '   ', 'a\nb', 'x'.repeat(101), 42]) {
+        await rooms.handle(room, first, {type: 'operation', operationId: `bad-${title}`, requestId: `bad-${title}`, operation: {type: 'project-title', title}});
+        assert.equal(reply(first, `bad-${title}`).code, 'unsupportedEdit', JSON.stringify(title));
+    }
+    assert.equal(room.title, 'Space race');
+    // The title survives a restart from the log, and a snapshot that folds the log in.
+    const restarted = new Rooms(directory);
+    assert.equal((await restarted.get(room.id)).title, 'Space race');
+    await rooms.snapshot(room);
+    const again = new Rooms(directory);
+    const loaded = await again.get(room.id);
+    assert.equal(loaded.title, 'Space race');
+    const client = again.attach(loaded, socket(), 'Carol');
+    await again.handle(loaded, client, {type: 'sync', requestId: 'sync'});
+    assert.equal(reply(client, 'sync').title, 'Space race');
+});
+
+const imported = {targets: [{name: 'Stage', isStage: true, blocks: {}}, {name: 'Hero', isStage: false, blocks: {}}]};
+
+test('an imported project replaces the room for both and refuses edits to the old one', async t => {
+    const {rooms, room, first, second, directory} = await fixture(t);
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1', requestId: 'lock'});
+    await rooms.handle(room, first, moveEvent('old'));
+    await rooms.handle(room, first, {type: 'import', requestId: 'import', project: imported, title: 'Hero game'});
+    const result = reply(first, 'import');
+    assert.equal(result.type, 'import-result');
+    assert.equal(result.epoch, 1);
+    assert.deepEqual(room.events, []);
+    assert.deepEqual([...room.targets.keys()], ['Stage', 'Hero']);
+    assert.equal(room.title, 'Hero game');
+    assert.equal(room.locks.size, 0);
+    assert.ok(second.socket.messages.some(message => message.type === 'replaced' && message.by === first.id));
+
+    // An edit or snapshot made against the old project is refused, even for a sprite name the new project has.
+    await rooms.handle(room, second, {type: 'lock', target: 'Hero', requestId: 'hero'});
+    await rooms.handle(room, second, {type: 'event', target: 'Hero', operationId: 'stale', requestId: 'stale', epoch: 0, event: {type: 'move', blockId: 'b', newCoordinate: {x: 1, y: 2}}});
+    assert.equal(reply(second, 'stale').code, 'projectReplaced');
+    await rooms.handle(room, second, {type: 'event', target: 'Hero', operationId: 'fresh', requestId: 'fresh', epoch: 1, event: {type: 'move', blockId: 'b', newCoordinate: {x: 1, y: 2}}});
+    assert.equal(reply(second, 'fresh').type, 'ack');
+    await rooms.handle(room, second, {type: 'snapshot', requestId: 'snap', version: room.version, epoch: 0, project: imported});
+    assert.equal(reply(second, 'snap').accepted, false);
+
+    const loaded = await new Rooms(directory).get(room.id);
+    assert.deepEqual(loaded.project, imported);
+    assert.equal(loaded.epoch, 1);
+    assert.equal(loaded.title, 'Hero game');
+    assert.deepEqual(loaded.events.map(item => item.operationId), ['fresh']);
+});
+
+test('an import is refused while the other person edits, and invalid imports are refused', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    await rooms.handle(room, second, {type: 'lock', target: 'Sprite1', requestId: 'lock'});
+    await rooms.handle(room, first, {type: 'import', requestId: 'busy', project: imported, title: 'Hero game'});
+    assert.equal(reply(first, 'busy').code, 'importBusy');
+    rooms.release(room, second);
+    const cases = {
+        project: [{targets: []}, null, {...imported, extensions: ['videoSensing']}],
+        title: ['', 'a\nb', undefined]
+    };
+    for (const [index, project] of cases.project.entries()) {
+        await rooms.handle(room, first, {type: 'import', requestId: `project-${index}`, project, title: 'ok'});
+        assert.equal(reply(first, `project-${index}`).code, 'importInvalid');
+    }
+    for (const [index, title] of cases.title.entries()) {
+        await rooms.handle(room, first, {type: 'import', requestId: `title-${index}`, project: imported, title});
+        assert.equal(reply(first, `title-${index}`).code, 'importInvalid');
+    }
+    const large = {targets: [{name: 'Stage', isStage: true, blocks: {}, padding: 'x'.repeat(4 * 1024 * 1024)}]};
+    await rooms.handle(room, first, {type: 'import', requestId: 'large', project: large, title: 'ok'});
+    assert.equal(reply(first, 'large').code, 'importInvalid');
+    assert.equal(room.epoch, 0);
+    assert.deepEqual(room.project, project);
 });

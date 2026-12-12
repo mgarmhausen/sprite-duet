@@ -11,11 +11,20 @@ const preferredLanguage = navigator.languages?.[0] || navigator.language;
 const storedLanguage = localStorage.getItem(languageKey);
 let language = ['de', 'en'].includes(storedLanguage) ? storedLanguage : preferredLanguage?.toLowerCase().split('-')[0] === 'de' ? 'de' : 'en';
 let joinedName;
+// The project's title as stored in the room; null until it is renamed, which shows a default in each language.
+let projectTitle = null;
 const t = (key, values) => translate(language, key, values);
+const shownTitle = () => projectTitle || t('projectTitle');
+
+function renderTitle() {
+    document.title = `SpriteDuet · ${room ? shownTitle() : t('tagline')}`;
+    const input = $('#project-title');
+    if (document.activeElement !== input) input.value = shownTitle();
+}
 
 function renderLanguage() {
     document.documentElement.lang = language;
-    document.title = `SpriteDuet · ${t(room ? 'projectTitle' : 'tagline')}`;
+    renderTitle();
     for (const element of document.querySelectorAll('[data-text]')) element.textContent = t(element.dataset.text);
     for (const [data, attribute] of [['placeholder', 'placeholder'], ['label', 'aria-label'], ['title', 'title']]) {
         for (const element of document.querySelectorAll(`[data-${data}]`)) element.setAttribute(attribute, t(element.dataset[data]));
@@ -129,6 +138,10 @@ async function boot(name) {
             status.append(dot, document.createTextNode(text));
         },
         onActivity(text) {$('#activity').textContent = text;},
+        onTitle(title) {
+            projectTitle = title;
+            renderTitle();
+        },
         onFollowChange(following) {
             $('#follow').classList.toggle('active', following);
             $('#follow').textContent = t(following ? 'unfollow' : 'follow');
@@ -165,10 +178,42 @@ async function boot(name) {
         const blob = await vm.saveProjectSb3();
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = `SpriteDuet - ${t('projectTitle')}.sb3`;
+        link.download = `${shownTitle().replace(/[\\/:*?"<>|]/g, '_')}.sb3`;
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         toast(t('exported'));
+    });
+    const titleInput = $('#project-title');
+    let titleBefore;
+    titleInput.addEventListener('focus', () => {titleBefore = titleInput.value;});
+    titleInput.addEventListener('keydown', event => {
+        if (event.key === 'Escape') titleInput.value = titleBefore;
+        if (event.key === 'Enter' || event.key === 'Escape') titleInput.blur();
+    });
+    titleInput.addEventListener('blur', () => {
+        const title = titleInput.value.trim();
+        // Unchanged here: show the stored title, which the other person may have changed meanwhile.
+        if (!title || title === titleBefore.trim() || !client.ready) return renderTitle();
+        if (title !== shownTitle()) client.renameProject(title);
+        renderTitle();
+    });
+    $('#import').addEventListener('click', () => {
+        if (!client.ready) return toast(t('waitConnection'));
+        $('#import-file').click();
+    });
+    $('#import-file').addEventListener('change', () => {
+        const file = $('#import-file').files[0];
+        $('#import-file').value = '';
+        if (!file) return;
+        $('#import-text').textContent = t('importText', {name: file.name});
+        const dialog = $('#import-dialog');
+        dialog.returnValue = '';
+        dialog.addEventListener('close', async () => {
+            if (dialog.returnValue !== 'load') return;
+            $('#import').disabled = true;
+            try {await client.importProject(file);} finally {$('#import').disabled = false;}
+        }, {once: true});
+        dialog.showModal();
     });
     $('#follow').addEventListener('click', () => {
         client.setFollowing(!client.following);
