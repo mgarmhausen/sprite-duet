@@ -1,5 +1,6 @@
 import {LiveClient} from './live-client.js';
 import {translate} from './i18n.js';
+import {applyEditorFixes} from './editor-fixes.js';
 
 const $ = selector => document.querySelector(selector);
 const languageKey = 'sprite-duet-language';
@@ -116,6 +117,7 @@ async function boot(name) {
         onProjectLoaded: () => loaded()
     });
     const [{workspace, ScratchBlocks, vm}] = await Promise.all([mounted, projectReady]);
+    applyEditorFixes(ScratchBlocks);
     const client = new LiveClient({
         room, name, vm, workspace, Blockly: ScratchBlocks, toast, t,
         onStatus(text, online = true) {

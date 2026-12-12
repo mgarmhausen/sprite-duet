@@ -44,6 +44,32 @@ function keepBlockIds(target, serialized) {
     return serialized;
 }
 
+/**
+ * Loading a project or sprite removes the parameter blocks from each custom block's definition header: the code area
+ * creates them again for display, and only if the VM has none of them. Edits put some of them back into the VM, but
+ * only the ones the editing browser created, so the VM would then show an incomplete header after a reload and differ
+ * between browsers. Every browser therefore removes them after each edit, as loading does. Returns whether any changed.
+ */
+export function stripLikeLoading(target) {
+    const blocks = target.blocks._blocks;
+    let changed = false;
+    for (const block of Object.values(blocks)) {
+        if (block.opcode !== 'procedures_prototype') continue;
+        const definition = blocks[block.parent];
+        if (!block.shadow && !Object.keys(block.inputs).length && !definition?.inputs.custom_block?.shadow) continue;
+        changed = true;
+        block.shadow = false;
+        if (definition?.inputs.custom_block) definition.inputs.custom_block.shadow = null;
+        for (const input of Object.values(block.inputs)) {
+            if (input.block) delete blocks[input.block];
+            if (input.shadow && input.shadow !== input.block) delete blocks[input.shadow];
+        }
+        block.inputs = {};
+    }
+    if (changed) target.blocks.resetCache();
+    return changed;
+}
+
 /** Serializes one target, or the whole project, so that every browser loading it gets the same block IDs. */
 export function serializeStable(vm, targetId) {
     const original = name => vm.runtime.targets.find(target => target.isOriginal && target.getName() === name);
@@ -101,6 +127,7 @@ export function installSpriteSync(client) {
         const files = client.assets.pending(target);
         client.assets.rebase(target);
         client.sendOperation({type: 'sprite-add', sprite: serializeStable(vm, target.id)}, null, () => client.assets.upload(files));
+        stripLikeLoading(target);
     }
 
     // The editor, sprite loading and block sharing all load extensions through this method.
