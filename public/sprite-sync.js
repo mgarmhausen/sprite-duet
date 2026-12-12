@@ -94,7 +94,11 @@ export function installSpriteSync(client) {
 
     async function shareAddedSprite(run) {
         const target = await install(run);
-        if (target) client.sendOperation({type: 'sprite-add', sprite: serializeStable(vm, target.id)});
+        if (!target) return;
+        // A painted or uploaded sprite has files only this browser has; upload them before sharing the sprite.
+        const files = client.assets.pending(target);
+        client.assets.rebase(target);
+        client.sendOperation({type: 'sprite-add', sprite: serializeStable(vm, target.id)}, null, () => client.assets.upload(files));
     }
 
     vm.setEditingTarget = targetId => {

@@ -76,6 +76,8 @@ const messages = {
     checkConnection: ['Bitte Verbindung prüfen', 'Check your connection'],
     roomFull: ['Dieser Raum ist für zwei Kinder. Schließe eine andere Sitzung und versuche es erneut.', 'This room is for two people. Close another session and try again.'],
     invalidSprite: ['Ungültige Figur.', 'Invalid sprite.'],
+    assetUploadFailed: ['Eine Datei konnte nicht gespeichert werden.', 'A file could not be saved.'],
+    assetQuota: ['Dieses Projekt hat keinen Platz mehr für weitere Kostüme oder Klänge.', 'This project has no room for more costumes or sounds.'],
     tooManySprites: ['Dieses Projekt hat schon so viele Figuren, wie möglich sind.', 'This project already has as many sprites as it can hold.'],
     unsupportedEdit: ['Diese Aktion wird im Prototyp noch nicht geteilt.', 'This action is not shared in the prototype yet.'],
     saveFailed: ['Die Aktion konnte nicht gespeichert werden.', 'Could not save your change.'],

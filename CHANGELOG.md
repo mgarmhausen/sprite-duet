@@ -6,6 +6,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Added
 
+- Shared costumes, sounds, and backdrops: painting, uploading, recording, the libraries, sound editing, duplicating, renaming, reordering, and deleting. Painting and uploading sprites are available again. Files are stored per room on the server under their MD5 (`PUT`/`GET /api/rooms/<id>/assets/<md5>.<ext>`, up to 10 MB each and 200 MB per room) and are deleted with the room.
 - Shared sprites and stage: both people can add sprites from the library or with "Surprise", duplicate, rename, reorder, and delete them, change their position, size, and direction, drop scripts onto another sprite or the stage, and edit the stage's scripts. Different sprites can be edited at the same time. The server checks each sprite change against the project's current sprites.
 - Contributing guide, security policy, code of conduct, and issue and pull request templates.
 - GitHub Actions CI that runs ESLint, the server tests, and the browser tests. The browser job caches the Scratch editor build.

@@ -857,8 +857,8 @@ h1 .idea-line {
     filter: none;
 }
 
-/* Sprites, the stage and their code are shared. Costumes, sounds and backdrops are not yet, so hide the controls that change them. */
-.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="stage-selector_add-button"], .in-studio [class*="stage-selector_delete-button"], .in-studio [class*="extension-button_extension-button-container"], .in-studio [class*="backpack_backpack-container"] {
+/* Sprites, the stage, code, costumes, sounds and backdrops are shared. Hide project menus, extensions and the backpack. */
+.in-studio [class*="menu-bar_main-menu"], .in-studio [class*="menu-bar_account-info"], .in-studio [class*="menu-bar_feedback"], .in-studio [class*="menu-bar_language-menu"], .in-studio [class*="extension-button_extension-button-container"], .in-studio [class*="backpack_backpack-container"] {
     display: none!important;
 }
 
@@ -866,14 +866,6 @@ h1 .idea-line {
     display: none!important;
 }
 
-.in-studio [role="tab"]:not(:first-child) {
-    display: none!important;
-}
-
-/* New sprites come from the library or "Surprise". Painting and uploading need shared costumes, so they stay hidden. */
-.in-studio [class*="sprite-selector_add-button"] [class*="action-menu_more-buttons"] > li:nth-child(1), .in-studio [class*="sprite-selector_add-button"] [class*="action-menu_more-buttons"] > li:nth-child(3) {
-    display: none!important;
-}
 
 .in-studio [class*="gui_body-wrapper"] {
     min-width: 600px;

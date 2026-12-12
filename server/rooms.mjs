@@ -1,4 +1,4 @@
-import {randomUUID, randomBytes} from 'node:crypto';
+import {createHash, randomUUID, randomBytes} from 'node:crypto';
 import {appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
@@ -21,6 +21,11 @@ const COMPACT_AFTER = 500;
 export const SNAPSHOT_AFTER = 200;
 // Operation IDs remembered for duplicate detection. Retries only happen within seconds, so recent ones suffice.
 const REMEMBERED_OPERATIONS = 5000;
+
+// Costumes and sounds are stored per room under their MD5, the ID Scratch gives them.
+export const ASSET_NAME = /^([0-9a-f]{32})\.(svg|png|jpg|wav|mp3)$/;
+export const MAX_ASSET_BYTES = 10 * 1024 * 1024;
+const MAX_ROOM_ASSET_BYTES = 200 * 1024 * 1024;
 
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const validName = name => typeof name === 'string' && name.length > 0 && name.length <= MAX_TARGET_NAME;
@@ -58,6 +63,17 @@ const isSprite = (targets, name) => typeof name === 'string' && targets.get(name
 const freeName = (targets, name) => validName(name) && !targets.has(name) && !RESERVED_NAMES.has(name);
 const validVariable = variable => isObject(variable) && typeof variable.id === 'string' && typeof variable.name === 'string' && typeof variable.type === 'string';
 
+const MAX_ASSETS_PER_TARGET = 500;
+const validAssetName = (name, formats) => {
+    const match = ASSET_NAME.exec(name);
+    return !!match && formats.includes(match[2]);
+};
+const validCostume = costume => isObject(costume) && validName(costume.name) && validAssetName(`${costume.assetId}.${costume.dataFormat}`, ['svg', 'png', 'jpg']) &&
+    Number.isFinite(costume.rotationCenterX) && Number.isFinite(costume.rotationCenterY) &&
+    (costume.bitmapResolution === undefined || [1, 2].includes(costume.bitmapResolution));
+const validSound = sound => isObject(sound) && validName(sound.name) && validAssetName(`${sound.assetId}.${sound.dataFormat}`, ['wav', 'mp3']) &&
+    Number.isFinite(sound.rate) && Number.isFinite(sound.sampleCount);
+
 function validSpriteInfo(info) {
     if (!isObject(info)) return false;
     return Object.entries(info).every(([key, value]) => {
@@ -83,6 +99,14 @@ function checkOperation(room, operation) {
         if (!valid) return {error: 'invalidSprite'};
         if (targets.size >= MAX_TARGETS) return {error: 'tooManySprites'};
         return {lock: null};
+    }
+    if (type === 'target-assets') {
+        // The full list of a sprite's or the stage's costumes and sounds after a change.
+        if (!targets.has(target)) return {error: 'invalidSprite'};
+        const {costumes, sounds} = operation;
+        const valid = Array.isArray(costumes) && costumes.length > 0 && costumes.length <= MAX_ASSETS_PER_TARGET && costumes.every(validCostume) &&
+            Array.isArray(sounds) && sounds.length <= MAX_ASSETS_PER_TARGET && sounds.every(validSound);
+        return valid ? {lock: target} : {error: 'unsupportedEdit'};
     }
     if (type === 'blocks-share') {
         // Blocks can be dropped on any sprite or on the stage.
@@ -126,6 +150,62 @@ export class Rooms {
     }
 
     file(id, extension) { return path.join(this.directory, `${id}.${extension}`); }
+    assetDirectory(id) { return path.join(this.directory, 'assets', id); }
+
+    /** Bytes of assets stored for a room. Counted once per loaded room, then tracked. */
+    async assetBytes(room) {
+        if (room.assetBytes === undefined) {
+            let total = 0;
+            try {
+                for (const name of await readdir(this.assetDirectory(room.id))) total += (await stat(path.join(this.assetDirectory(room.id), name))).size;
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+            }
+            room.assetBytes ??= total;
+        }
+        return room.assetBytes;
+    }
+
+    /**
+     * Stores a costume or sound. The name must be the MD5 of the data plus a known extension.
+     * Returns 'stored', 'exists', or an error code: 'invalidAsset', 'assetMismatch', 'assetQuota'.
+     */
+    async putAsset(room, name, data) {
+        const match = ASSET_NAME.exec(name);
+        if (!match || data.length === 0 || data.length > MAX_ASSET_BYTES) return 'invalidAsset';
+        if (createHash('md5').update(data).digest('hex') !== match[1]) return 'assetMismatch';
+        // Two uploads of the same file share one write, so its size is counted once.
+        room.assetWrites ??= new Map();
+        if (room.assetWrites.has(name)) return room.assetWrites.get(name).then(result => result === 'stored' ? 'exists' : result);
+        const write = this.writeAsset(room, name, data).finally(() => room.assetWrites.delete(name));
+        room.assetWrites.set(name, write);
+        return write;
+    }
+
+    async writeAsset(room, name, data) {
+        const file = path.join(this.assetDirectory(room.id), name);
+        if (await stat(file).then(() => true, () => false)) return 'exists';
+        if (await this.assetBytes(room) + data.length > MAX_ROOM_ASSET_BYTES) return 'assetQuota';
+        room.assetBytes += data.length;
+        await mkdir(this.assetDirectory(room.id), {recursive: true});
+        // Write under a temporary name first, so a reader never sees a partial file.
+        const temporary = `${file}.${randomUUID()}.tmp`;
+        await writeFile(temporary, data);
+        await rename(temporary, file);
+        room.lastActive = Date.now();
+        return 'stored';
+    }
+
+    /** Reads a stored asset, or returns null when the room has no asset with that name. */
+    async readAsset(room, name) {
+        if (!ASSET_NAME.test(name)) return null;
+        try {
+            return await readFile(path.join(this.assetDirectory(room.id), name));
+        } catch (error) {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+        }
+    }
 
     /** Number of rooms on disk. Counted once, then tracked as rooms are created. */
     async count() {
@@ -274,6 +354,7 @@ export class Rooms {
             // Remove the snapshot first, so a concurrent load finds no room rather than a room without its log.
             await rm(this.file(id, 'json'), {force: true});
             await rm(this.file(id, 'log'), {force: true});
+            await rm(this.assetDirectory(id), {recursive: true, force: true});
             if (this.stored !== null) this.stored--;
             deleted.push(id);
         }

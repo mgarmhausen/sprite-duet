@@ -1,4 +1,5 @@
 import {installSpriteSync, serializeStable} from './sprite-sync.js';
+import {installAssetSync} from './asset-sync.js';
 
 const SHARED_EVENTS = new Set(['create', 'delete', 'move', 'change', 'var_create', 'var_delete', 'var_rename', 'comment_create', 'comment_delete', 'comment_change', 'comment_move', 'comment_resize']);
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -42,6 +43,7 @@ export class LiveClient {
         this.shell = document.querySelector('#editor-shell');
         this.onLocalEvent = this.onLocalEvent.bind(this);
         workspace.addChangeListener(this.onLocalEvent);
+        this.assets = installAssetSync(this);
         this.applyOperation = installSpriteSync(this);
         this.installPointers();
         this.frame = requestAnimationFrame(() => this.animate());
@@ -56,7 +58,7 @@ export class LiveClient {
 
     target() { return this.vm.editingTarget?.getName() || ''; }
     setFollowing(value) {this.following = value; this.onFollowChange(value);}
-    editingField() { return !!document.querySelector('.blocklyWidgetDiv input:focus, .blocklyDropDownDiv input:focus'); }
+    editingField() { return !!document.querySelector('.blocklyWidgetDiv input:focus, .blocklyDropDownDiv input:focus, [class*="gui_editor-wrapper"] input:focus'); }
     ownedLock() { return this.locks.some(lock => lock.owner === this.id); }
     blocked() { return this.locks.find(lock => lock.target === this.target() && lock.owner !== this.id); }
 
@@ -175,6 +177,7 @@ export class LiveClient {
             this.version = state.version;
             for (const event of this.buffered || []) if (event.version > state.version) {await this.applyItem(event); this.version = event.version;}
             this.buffered = [];
+            this.assets.rebaseAll();
             this.workspace.clearUndo();
             this.ready = true;
             this.onStatus(this.t('saved'));
@@ -220,17 +223,21 @@ export class LiveClient {
         this.save({type: 'event', target, operationId: crypto.randomUUID(), event: event.toJson()}, target);
     }
 
-    /** Sends a sprite operation. `lockTarget` names the sprite it needs reserved, if any. */
-    sendOperation(operation, lockTarget) {
-        this.save({type: 'operation', operationId: crypto.randomUUID(), operation}, lockTarget);
+    /**
+     * Sends a sprite operation. `lockTarget` names the sprite it needs reserved, if any.
+     * `prepare` runs first in the save queue, for example to upload the files the operation refers to.
+     */
+    sendOperation(operation, lockTarget, prepare) {
+        this.save({type: 'operation', operationId: crypto.randomUUID(), operation}, lockTarget, prepare);
     }
 
     /** Saves edits in order. A refused edit means this browser is out of step, so it reloads the room's state. */
-    save(payload, lockTarget) {
+    save(payload, lockTarget, prepare) {
         this.onStatus(this.t('saving'));
         this.queue = this.queue.then(async () => {
             if (!this.ready) throw new Error(this.t('waitConnection'));
             if (lockTarget) await this.acquire(lockTarget);
+            if (prepare) await prepare();
             const ack = await this.request(payload);
             this.version = Math.max(this.version, ack.version);
             this.onStatus(this.t('saved'));
@@ -262,10 +269,16 @@ export class LiveClient {
     /** Applies a stored block event or sprite operation from the other participant or the room's history. */
     async applyItem(item) {
         if (!item.operation) return this.applyEvent(item);
+        // Send costume changes made here before the other person's change arrives, so neither is lost.
+        this.assets.flush();
         const replaying = this.replaying;
         this.replaying = true;
         try {
-            await this.applyOperation(item.operation);
+            if (item.operation.type === 'target-assets') await this.assets.apply(item.operation);
+            else {
+                await this.applyOperation(item.operation);
+                this.assets.rebaseAll();
+            }
         } finally {this.replaying = replaying;}
     }
 
@@ -310,8 +323,8 @@ export class LiveClient {
         document.addEventListener('pointerdown', event => {
             if (!this.shell.contains(event.target)) return;
             this.setFollowing(false);
-            // Only the code area belongs to the shown sprite; the stage and sprite list stay usable.
-            if (!event.target.closest('.injectionDiv')) {
+            // Only the editor panel (code, costumes, sounds) belongs to the shown sprite; the stage and sprite list stay usable.
+            if (!event.target.closest('.injectionDiv, [class*="gui_editor-wrapper"]')) {
                 if (!this.ready) {event.preventDefault(); event.stopImmediatePropagation(); this.toast(this.t('connecting'));}
                 return;
             }
