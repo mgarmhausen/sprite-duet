@@ -529,3 +529,38 @@ test('an import is refused while the other person edits, and invalid imports are
     assert.equal(room.epoch, 0);
     assert.deepEqual(room.project, project);
 });
+
+test('pointers outside the code area are shared as fractions of a known place', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    const sent = async presence => {
+        first.lastPresence = 0;
+        const before = second.socket.messages.length;
+        await rooms.handle(room, first, {type: 'presence', presence});
+        return second.socket.messages.length > before ? second.socket.messages.at(-1).presence : undefined;
+    };
+    assert.deepEqual(await sent({target: 'Sprite1', tab: 'costumes', area: 'paint', x: 0.5, y: 0.25, down: true, scale: 9, drag: {svg: '<svg/>', x: 1, y: 1}}),
+        {target: 'Sprite1', tab: 'costumes', down: true, area: 'paint', x: 0.5, y: 0.25});
+    assert.equal((await sent({target: 'Stage', area: 'stage', x: 0.1, y: 0.9})).tab, 'code');
+    // Older clients send no place: the code area.
+    assert.equal((await sent({target: 'Sprite1', x: 10, y: 20, scale: 1, scrollX: 0, scrollY: 0, drag: null})).area, 'code');
+    for (const presence of [
+        {target: 'Sprite1', area: 'menu', x: 0.5, y: 0.5},
+        {target: 'Sprite1', area: 'stage', x: 5, y: 0.5},
+        {target: 'Sprite1', area: 'code', x: 1, y: 2}
+    ]) assert.equal(await sent(presence), undefined, JSON.stringify(presence));
+});
+
+test('participants share which sprite and tab they have open', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    await rooms.handle(room, first, {type: 'view', target: 'Sprite1', tab: 'sounds'});
+    const update = second.socket.messages.at(-1);
+    assert.equal(update.type, 'participants');
+    assert.deepEqual(update.participants.find(person => person.id === first.id).view, {target: 'Sprite1', tab: 'sounds'});
+    // Repeats and invalid views send nothing.
+    const count = second.socket.messages.length;
+    await rooms.handle(room, first, {type: 'view', target: 'Sprite1', tab: 'sounds'});
+    await rooms.handle(room, first, {type: 'view', target: 'Sprite1', tab: 'blocks'});
+    await rooms.handle(room, first, {type: 'view', target: 42, tab: 'code'});
+    assert.equal(second.socket.messages.length, count);
+    assert.deepEqual(first.view, {target: 'Sprite1', tab: 'sounds'});
+});

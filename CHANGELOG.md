@@ -6,6 +6,7 @@ All notable changes to SpriteDuet are documented here. The format follows [Keep 
 
 ### Added
 
+- The other person's cursor also shows over the paint editor, the sound waveform, the stage, and the sprite list, at the same relative spot. Name marks on the sprite list and the editor tabs show which sprite and tab the other person has open.
 - The project title can be edited by both people in the header. It is kept with the room, shown in the browser tab, and names the downloaded `.sb3` file.
 - Loading a Scratch 3 file (`.sb3`) replaces the project for both people after a confirmation. Its costumes and sounds are uploaded to the room. The server accepts it only while the other person is not editing, and the file may only use shared extensions. Edits made against the replaced project are refused.
 - Custom blocks can be edited by both people: adding or changing inputs reaches the other browser, also after a project snapshot or reload. Variables and lists keep their scope (for this sprite only or for all sprites) in both browsers.
