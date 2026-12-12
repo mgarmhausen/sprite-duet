@@ -1,4 +1,4 @@
-import {installSpriteSync, serializeStable} from './sprite-sync.js';
+import {installSpriteSync, serializeStable, stripLikeLoading} from './sprite-sync.js';
 import {installAssetSync} from './asset-sync.js';
 
 const SHARED_EVENTS = new Set(['create', 'delete', 'move', 'change', 'var_create', 'var_delete', 'var_rename', 'comment_create', 'comment_delete', 'comment_change', 'comment_move', 'comment_resize']);
@@ -219,6 +219,8 @@ export class LiveClient {
         }
         if (!this.ready || this.replaying || event.isUiEvent || !SHARED_EVENTS.has(event.type)) return;
         if (event.type === 'change' && event.element === 'mutation' && !event.blockId) return;
+        // The VM has already applied this event; this listener is added after the VM's.
+        if (this.vm.editingTarget) stripLikeLoading(this.vm.editingTarget);
         const target = this.target();
         this.save({type: 'event', target, operationId: crypto.randomUUID(), event: event.toJson()}, target);
     }
@@ -262,7 +264,9 @@ export class LiveClient {
         this.queue = this.queue.then(async () => {
             if (!this.ready) return;
             const project = serializeStable(this.vm);
-            await this.request({type: 'snapshot', version: this.version, project});
+            const result = await this.request({type: 'snapshot', version: this.version, project});
+            // Everyone who joins now loads this snapshot; match what loading it does.
+            if (result.accepted) for (const target of this.vm.runtime.targets) if (target.isOriginal) stripLikeLoading(target);
         }).catch(error => console.warn('Project snapshot was not saved', error)).finally(() => {this.snapshotPending = false;});
     }
 
@@ -287,6 +291,55 @@ export class LiveClient {
         const event = Blockly.Events.fromJson({...item.event, recordUndo: false}, workspace);
         const target = vm.runtime.targets.find(target => target.isOriginal && target.getName() === item.target);
         if (!target) throw new Error(`Missing sprite: ${item.target}`);
+        // The VM is the shared state: it receives exactly the events the author's VM received, in the same order.
+        // The code area only shows it. Some edits cannot be replayed there step by step: when a custom block's
+        // definition changes, Scratch Blocks rebuilds the affected blocks itself after already reporting each step.
+        // Those edits, and any edit that fails in the code area, update only the VM, and the code area reloads from it.
+        if (target === vm.editingTarget) {
+            // Undo works on this browser's own history. Once the other person has changed this sprite, undoing an
+            // older step could target blocks that changed since, so the history starts over.
+            if (!this.replaying) workspace.clearUndo();
+            if (this.reloadPending || this.rebuildsBlocks(event)) this.scheduleReload();
+            else {
+                try {
+                    this.runInWorkspace(event);
+                } catch (error) {
+                    console.warn('Reloading the code area after an edit it could not apply', error);
+                    this.scheduleReload();
+                }
+            }
+        }
+        Blockly.Events.disable();
+        try {
+            target.blocks.blocklyListen(event);
+        } finally {
+            Blockly.Events.enable();
+        }
+        stripLikeLoading(target);
+    }
+
+    /** Whether Scratch Blocks rebuilds blocks itself for this event: a changed custom block definition. */
+    rebuildsBlocks(event) {
+        if (event.type !== 'change' || event.element !== 'mutation') return false;
+        return /^procedures_/.test(this.workspace.getBlockById(event.blockId)?.type || '');
+    }
+
+    /** Reloads the code area from the VM once the current incoming edits are applied. */
+    scheduleReload() {
+        this.reloadPending = true;
+        if (this.reloadTimer) return;
+        this.reloadTimer = setTimeout(() => {
+            this.reloadTimer = null;
+            this.incoming = this.incoming.then(() => {
+                this.reloadPending = false;
+                this.workspace.cancelCurrentGesture();
+                this.vm.emitWorkspaceUpdate();
+            }).catch(error => this.fail(error));
+        });
+    }
+
+    runInWorkspace(event) {
+        const {workspace, Blockly} = this;
         const bumpMethods = new Map();
         const suppressCollisionLayout = () => {
             for (const block of workspace.getAllBlocks(false)) {
@@ -297,19 +350,16 @@ export class LiveClient {
         };
         Blockly.Events.disable();
         try {
-            if (target === vm.editingTarget) {
-                if (event.type === 'create' && workspace.getBlockById(event.blockId)) return;
-                // The authoring browser owns collision layout. A spectator must
-                // not bump an unplugged block away and send that as a new edit.
-                suppressCollisionLayout();
-                event.run(true);
-                // Creates can add blocks; include them before flushing renders.
-                suppressCollisionLayout();
-                // Rendering otherwise runs later, after Events.enable(), and
-                // emits asynchronous bump events from the remote operation.
-                Blockly.renderManagement.triggerQueuedRenders(workspace);
-            }
-            target.blocks.blocklyListen(event);
+            if (event.type === 'create' && workspace.getBlockById(event.blockId)) return;
+            // The authoring browser owns collision layout. A spectator must
+            // not bump an unplugged block away and send that as a new edit.
+            suppressCollisionLayout();
+            event.run(true);
+            // Creates can add blocks; include them before flushing renders.
+            suppressCollisionLayout();
+            // Rendering otherwise runs later, after Events.enable(), and
+            // emits asynchronous bump events from the remote operation.
+            Blockly.renderManagement.triggerQueuedRenders(workspace);
         } finally {
             for (const [block, descriptor] of bumpMethods) {
                 if (descriptor) Object.defineProperty(block, 'bumpNeighbours', descriptor);

@@ -64,11 +64,11 @@ On both computers, open `http://<server-lan-ip>:4173` so the invite link points 
 
 ## Prototype scope
 
-Both participants can edit the scripts, costumes, and sounds of every sprite and the stage, and manage the sprites themselves. Project import, the extensions listed above as not offered, the backpack, and Scratch accounts are outside the current scope. Which costume a sprite shows is not shared, because each browser runs the project separately. Custom blocks ("My Blocks") are not reliably shared yet.
+Both participants can edit the scripts, costumes, and sounds of every sprite and the stage, and manage the sprites themselves. Project import, the extensions listed above as not offered, the backpack, and Scratch accounts are outside the current scope. Which costume a sprite shows is not shared, because each browser runs the project separately. Custom blocks ("My Blocks") are shared, including changes to their definition, and so are variables and lists for one sprite or for all sprites.
 
 Participants take turns editing each sprite, including its costumes and sounds, and can watch each other's work as it happens. The reservation passes automatically. The green flag runs the project separately in each browser, with its own keyboard input, stage state, and random values. Changes to block fields are shared when confirmed.
 
-Editing pauses when the connection drops. Reconnecting restores the last confirmed state, so an unconfirmed edit may be lost. Undo uses Scratch's local history. Offline collaboration, version restore, and resolving concurrent undo operations are outside the current scope.
+Editing pauses when the connection drops. Reconnecting restores the last confirmed state, so an unconfirmed edit may be lost. Undo uses Scratch's local history and reverts only your own edits: once the other person changes the sprite you are looking at, your undo history for it starts over. Offline collaboration and version restore are outside the current scope.
 
 Anyone with the room link can join. Room files are stored under `data/` on the server, and the room's costumes and sounds under `data/assets/<room id>/`. A room may hold up to 200 MB of files, each up to 10 MB. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard or invite revocation. The server limits room creation, unloads idle rooms from memory, and sends a Content-Security-Policy, but it is not hardened for public hosting. The sprite library loads its pictures, costumes, and sounds from Scratch's public asset service (`assets.scratch.mit.edu` and `cdn.assets.scratch.mit.edu`), so browsers contact those servers when someone opens the library or adds a sprite from it.
 
@@ -81,7 +81,8 @@ Anyone with the room link can join. Room files are stored under `data/` on the s
 - `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.
 - `public/asset-sync.js` shares costumes, sounds, and backdrops. After a change, it compares each sprite's list of costumes and sounds with the last shared state. If a list differs, it uploads new files to the room's asset store and sends the whole list. The other browser reuses the files it already has and loads the rest from the store, which the editor checks before Scratch's asset service.
 - `public/extensions.js` lists the extensions both browsers load together. The server and the client use the same list.
-- `public/sprite-sync.js` shares sprite changes and extension loads. It wraps the Scratch VM methods the editor calls to add, duplicate, delete, rename, reorder, and move sprites and to share blocks with another sprite, and it replays the other person's changes.
+- `public/sprite-sync.js` shares sprite changes and extension loads.
+- `public/editor-fixes.js` works around bugs in the bundled editor. Blockly 12.5.1 fails when Scratch Blocks 2.2.10 edits a custom block whose callers have an empty boolean input; the fix makes `Connection.getShadowDom` handle an input without a block. It wraps the Scratch VM methods the editor calls to add, duplicate, delete, rename, reorder, and move sprites and to share blocks with another sprite, and it replays the other person's changes.
 - `scripts/build-editor.mjs` builds the editor and exposes its workspace to the app. `scripts/package-source.mjs` creates the source archive.
 
 The app keeps presence updates separate from saved edits. The recipient displays the preview as an overlay. Shared Scratch events update the project itself. Cursor and preview movements are smoothed between updates. The app samples the block position after Blockly processes the pointer event so the cursor and preview reflect the same movement.
@@ -89,6 +90,10 @@ The app keeps presence updates separate from saved edits. The recipient displays
 The editing browser determines Blockly's automatic collision corrections. When the receiving browser applies a remote edit, it temporarily suppresses those corrections and flushes pending rendering. Otherwise, detaching a nested block can trigger a delayed `bump` event on the receiving side. The server would reject it as a new edit from that participant, which can cause a repeated reset of the editor.
 
 Scratch saves projects without target IDs, so sprites and the stage are identified by name. Both browsers apply sprite changes in the server's order, so names stay the same in both. A new sprite is sent as its saved definition rather than as the action that created it, because duplicating or adding a sprite creates random IDs.
+
+The VM holds the shared state; the code area only shows it. Each browser's VM receives exactly the events the author's VM received, in the same order. Some edits cannot be replayed in the code area step by step: when a custom block's definition changes, Scratch Blocks rebuilds the affected blocks itself after already reporting each step. The receiving browser applies those edits, and any edit its code area cannot apply, only to the VM and then reloads the code area from the VM.
+
+Loading a project removes the parameter blocks from each custom block's definition header, and the code area creates them again for display, but only when the VM has none of them. Every browser therefore keeps them out of its VM after each edit, as loading does. Otherwise the VM would hold only the ones its own edits created and show an incomplete header after a reload.
 
 Scratch saves number, text, and variable blocks in a compact form without their IDs and gives them random IDs when loading. Before a browser sends a sprite or a project snapshot, it restores those blocks with the IDs from its own editor, so both browsers can apply later changes to the same fields. New blocks receive shared IDs from their creation events.
 
@@ -115,7 +120,7 @@ npm test
 npm run test:browser
 ```
 
-Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, the asset store, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, painting and uploading costumes, sharing sounds and backdrops, adding extensions, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
+Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, the asset store, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, painting and uploading costumes, sharing sounds and backdrops, adding extensions, making, editing, and running custom blocks, variable and list scopes, undo, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
 
 The browser suite uses a running server on port 4173 or starts one if needed. In CI (`CI` set), it always starts its own server and retries a failed test once. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
 
