@@ -38,14 +38,17 @@ async function editCustomBlock(page, addInput, name) {
     await page.mouse.click(point.x, point.y, {button: 'right'});
     await page.getByText('Edit', {exact: true}).click();
     await addInput(page).click();
-    await typeInDialog(page, name);
+    await fillDialogField(page, name);
     await page.getByRole('button', {name: 'OK'}).click();
 }
-// Types into the text field a dialog has just focused. Dialogs focus their field after opening, so wait for it.
-async function typeInDialog(page, text) {
-    // Variable dialogs focus a plain input, the custom block dialog a code-area text editor outside the dialog.
+/**
+ * Fills the text field a dialog has focused. Dialogs focus their field shortly after opening: variable dialogs a plain
+ * input, the custom block dialog a code-area text editor outside the dialog. Filling sets the whole text at once, where
+ * typing could lose keystrokes on a slow machine while the field is still being set up.
+ */
+async function fillDialogField(page, text) {
     await page.waitForFunction(() => document.activeElement?.tagName === 'INPUT' && !!document.activeElement.closest('.ReactModalPortal, .blocklyWidgetDiv'));
-    await page.keyboard.type(text);
+    await page.locator('input:focus').fill(text);
 }
 const numberOrText = page => page.getByText('Add an input', {exact: false}).first();
 const boolean = page => page.getByText('Add an input', {exact: false}).nth(1);
@@ -62,9 +65,9 @@ test('custom blocks can be made, used, edited and run by both, also after a snap
     // Alice makes "jump (height)" and a green flag script that calls it with 10. The definition sets "my variable" to height.
     await a.getByRole('treeitem', {name: 'My Blocks'}).click();
     await a.getByText('Make a Block', {exact: true}).click();
-    await typeInDialog(a, 'jump');
+    await fillDialogField(a, 'jump');
     await numberOrText(a).click();
-    await typeInDialog(a, 'height');
+    await fillDialogField(a, 'height');
     await a.getByRole('button', {name: 'OK'}).click();
     await expect.poll(() => procCode(b)).toBe('jump %s');
     await idle(a);
@@ -144,7 +147,7 @@ test('variables and lists keep their scope: for this sprite only or for all spri
     for (const [button, name, local] of [['Make a Variable', 'lives', true], ['Make a Variable', 'score', false], ['Make a List', 'items', true], ['Make a List', 'highscores', false]]) {
         await a.getByRole('treeitem', {name: 'Variables'}).click();
         await a.getByText(button, {exact: true}).click();
-        await typeInDialog(a, name);
+        await fillDialogField(a, name);
         if (local) await a.getByText('For this sprite only').click();
         await a.getByRole('button', {name: 'OK'}).click();
         await idle(a);
