@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile} from 'node:fs/promises';
+import {appendFile, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Rooms, SNAPSHOT_AFTER} from '../server/rooms.mjs';
@@ -261,9 +262,11 @@ test('rooms unchanged for the retention period are deleted, loaded rooms are kep
     rooms.rooms.delete(old.id);
     const longAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
     for (const id of [room.id, old.id]) await utimes(path.join(directory, `${id}.json`), longAgo, longAgo);
+    await rooms.putAsset(old, `${md5('old')}.svg`, Buffer.from('old'));
     const before = await rooms.count();
     assert.deepEqual(await rooms.deleteExpired(30 * 24 * 60 * 60 * 1000), [old.id]);
     assert.equal(await rooms.get(old.id), null);
+    assert.equal(await readdir(path.join(directory, 'assets', old.id)).catch(error => error.code), 'ENOENT');
     assert.ok(await rooms.get(room.id));
     assert.equal(await rooms.count(), before - 1);
 });
@@ -356,4 +359,71 @@ test('invalid sprite operations are rejected', async t => {
     }
     assert.equal(room.events.length, 0);
     assert.deepEqual([...room.targets.keys()], ['Stage', 'Sprite1']);
+});
+
+const md5 = data => createHash('md5').update(data).digest('hex');
+const costume = (name, data, format = 'svg') => ({name, assetId: md5(data), dataFormat: format, md5ext: `${md5(data)}.${format}`, rotationCenterX: 10, rotationCenterY: 10, bitmapResolution: 1});
+
+test('assets are stored under their MD5, once, and served as data only', async t => {
+    const directory = await mkdtemp(path.join(tmpdir(), 'sprite-duet-'));
+    const {server, rooms} = createApp({dataDir: directory});
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(async () => {
+        await new Promise(resolve => server.close(resolve));
+        await rm(directory, {recursive: true, force: true});
+    });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const room = await (await fetch(`${base}/api/rooms`, {method: 'POST'})).json();
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    const url = `${base}/api/rooms/${room.id}/assets/${md5(svg)}.svg`;
+    assert.equal((await fetch(url)).status, 404);
+    assert.equal((await fetch(url, {method: 'PUT', body: svg})).status, 201);
+    assert.equal((await fetch(url, {method: 'PUT', body: svg})).status, 204);
+    const served = await fetch(url);
+    assert.equal(served.status, 200);
+    assert.equal(served.headers.get('content-type'), 'image/svg+xml');
+    assert.match(served.headers.get('content-security-policy'), /sandbox/);
+    assert.match(served.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), svg);
+    // The name must match the content and a known file type.
+    const wrong = await fetch(`${base}/api/rooms/${room.id}/assets/${'0'.repeat(32)}.svg`, {method: 'PUT', body: svg});
+    assert.equal(wrong.status, 400);
+    assert.equal((await wrong.json()).code, 'assetMismatch');
+    assert.equal((await fetch(`${base}/api/rooms/${room.id}/assets/${md5(svg)}.html`, {method: 'PUT', body: svg})).status, 400);
+    assert.equal((await fetch(`${base}/api/rooms/${room.id}/assets/${md5(svg)}.svg`, {method: 'PUT', body: svg, headers: {Origin: 'https://elsewhere.example'}})).status, 403);
+    assert.equal((await fetch(`${base}/api/rooms/${room.id}/assets/x.svg`, {method: 'DELETE'})).status, 405);
+    assert.equal((await fetch(`${base}/api/rooms/${'a'.repeat(24)}/assets/${md5(svg)}.svg`)).status, 404);
+    const loaded = await rooms.get(room.id);
+    const huge = Buffer.alloc(10 * 1024 * 1024 + 1);
+    assert.equal(await rooms.putAsset(loaded, `${md5(huge)}.png`, huge), 'invalidAsset');
+    // Concurrent uploads of one file are counted once.
+    const png = Buffer.from('not really a png');
+    const results = await Promise.all([1, 2, 3].map(() => rooms.putAsset(loaded, `${md5(png)}.png`, png)));
+    assert.deepEqual(results.sort(), ['exists', 'exists', 'stored']);
+    assert.equal(await rooms.assetBytes(loaded), svg.length + png.length);
+    assert.deepEqual((await readdir(path.join(directory, 'assets', room.id))).sort(), [`${md5(png)}.png`, `${md5(svg)}.svg`].sort());
+});
+
+test('costume and sound lists are shared while holding the reservation and checked', async t => {
+    const {rooms, room, first, second} = await fixture(t);
+    const operation = {type: 'target-assets', target: 'Sprite1', costumes: [costume('cat', 'a'), costume('dog', 'b', 'png')], sounds: [{name: 'meow', assetId: md5('c'), dataFormat: 'wav', md5ext: `${md5('c')}.wav`, rate: 48000, sampleCount: 100}]};
+    await rooms.handle(room, first, {type: 'operation', operationId: 'free', requestId: 'free', operation});
+    assert.equal(reply(first, 'free').code, 'busy');
+    await rooms.handle(room, first, {type: 'lock', target: 'Sprite1'});
+    await rooms.handle(room, first, {type: 'operation', operationId: 'set', requestId: 'set', operation});
+    assert.equal(reply(first, 'set').type, 'ack');
+    assert.deepEqual(second.socket.messages.find(message => message.type === 'event').operation, operation);
+    const bad = {
+        empty: {...operation, costumes: []},
+        format: {...operation, costumes: [{...costume('x', 'x'), dataFormat: 'html'}]},
+        id: {...operation, costumes: [{...costume('x', 'x'), assetId: '../../etc'}]},
+        center: {...operation, costumes: [{...costume('x', 'x'), rotationCenterX: 'middle'}]},
+        soundFormat: {...operation, sounds: [{...operation.sounds[0], dataFormat: 'svg'}]},
+        many: {...operation, costumes: Array.from({length: 501}, (_, index) => costume(`c${index}`, String(index)))}
+    };
+    for (const [requestId, value] of Object.entries(bad)) {
+        await rooms.handle(room, first, {type: 'operation', operationId: requestId, requestId, operation: value});
+        assert.equal(reply(first, requestId).type, 'rejected', requestId);
+    }
+    assert.equal(room.events.length, 1);
 });

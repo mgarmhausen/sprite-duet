@@ -4,12 +4,35 @@ import {fileURLToPath} from 'node:url';
 import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {WebSocketServer} from 'ws';
-import {Rooms, ROOM_ID} from './rooms.mjs';
+import {Rooms, ROOM_ID, MAX_ASSET_BYTES} from './rooms.mjs';
 import {translate} from '../public/i18n.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8'};
 const ROOM_PATH = new RegExp(`^/room/${ROOM_ID.source.slice(1, -1)}$`);
+const ASSET_PATH = new RegExp(`^/api/rooms/(${ROOM_ID.source.slice(1, -1)})/assets/([^/]+)$`);
+const ASSET_TYPES = {svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', wav: 'audio/wav', mp3: 'audio/mpeg'};
+// Uploaded files are served as data only: an SVG opened directly may not run scripts or load anything.
+const ASSET_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+/** Reads a request body up to `limit` bytes. Resolves to null when it is larger. */
+function readBody(req, limit) {
+    return new Promise((resolve, reject) => {
+        const chunks = [];
+        let size = 0;
+        req.on('data', chunk => {
+            size += chunk.length;
+            if (size > limit) {
+                resolve(null);
+                req.destroy();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+        req.on('error', reject);
+    });
+}
 // The Scratch editor sets inline styles and loads costumes and sounds as data: and blob: URLs.
 // Its project validation (ajv, via scratch-parser) compiles schemas with `new Function`, which needs 'unsafe-eval'.
 // Inline and third-party scripts stay blocked.
@@ -121,6 +144,30 @@ export function createApp({
                 if (retryAfter) return res.writeHead(429, {'Content-Type': 'application/json', 'Retry-After': String(retryAfter)}).end(JSON.stringify({code: 'tooManyRooms'}));
                 const room = await rooms.create();
                 return res.writeHead(201, {'Content-Type': 'application/json'}).end(JSON.stringify({id: room.id, path: `/room/${room.id}`}));
+            }
+            const asset = ASSET_PATH.exec(url.pathname);
+            if (asset) {
+                const [, id, name] = asset;
+                if (!['GET', 'HEAD', 'PUT'].includes(req.method)) return res.writeHead(405, {Allow: 'GET, HEAD, PUT'}).end();
+                const room = await rooms.get(id);
+                if (!room) return res.writeHead(404).end();
+                if (req.method === 'PUT') {
+                    if (!sameOrigin(req)) return res.writeHead(403).end();
+                    if (Number(req.headers['content-length']) > MAX_ASSET_BYTES) return res.writeHead(413, {Connection: 'close'}).end();
+                    const data = await readBody(req, MAX_ASSET_BYTES);
+                    if (!data) return res.writeHead(413, {Connection: 'close'}).end();
+                    const result = await rooms.putAsset(room, name, data);
+                    if (result === 'stored') return res.writeHead(201).end();
+                    if (result === 'exists') return res.writeHead(204).end();
+                    const status = result === 'assetQuota' ? 507 : 400;
+                    return res.writeHead(status, {'Content-Type': 'application/json'}).end(JSON.stringify({code: result}));
+                }
+                const data = await rooms.readAsset(room, name);
+                if (!data) return res.writeHead(404).end();
+                res.setHeader('Content-Security-Policy', ASSET_CSP);
+                // Assets are named by their content, so they never change.
+                res.writeHead(200, {'Content-Type': ASSET_TYPES[name.split('.').pop()], 'Cache-Control': 'private, max-age=31536000, immutable'});
+                return res.end(req.method === 'HEAD' ? undefined : data);
             }
             if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405, {Allow: 'GET, HEAD'}).end();
             if (url.pathname === '/source') {

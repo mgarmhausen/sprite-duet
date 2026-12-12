@@ -55,28 +55,30 @@ On both computers, open `http://<server-lan-ip>:4173` so the invite link points 
 - Private rooms support up to two simultaneous connections and use random 144-bit invite links.
 - Named, color-coded cursors update up to 25 times per second while moving. Drag previews include new blocks from the palette. The app sanitizes SVG previews before displaying them.
 - Workspace coordinates keep previews aligned at different zoom levels and scroll positions. You can also follow the other person's view.
-- Projects can have several sprites and the stage. Add sprites from the Scratch library or with "Surprise", duplicate, rename, reorder, and delete them, change their position, size, and direction, and drop scripts onto another sprite or the stage. The other person sees each change right away and keeps working on the sprite they had open.
+- Projects can have several sprites and the stage. Add sprites from the Scratch library, with "Surprise", by painting, or by uploading a file, duplicate, rename, reorder, and delete them, change their position, size, and direction, and drop scripts onto another sprite or the stage. The other person sees each change right away and keeps working on the sprite they had open.
+- Costumes, sounds, and backdrops are shared: painting, uploading, recording, choosing from the libraries, editing sounds, duplicating, renaming, reordering, and deleting. New files are stored with the room on the server.
 - Both people can edit different sprites, or a sprite and the stage, at the same time. A short server-side reservation gives one person edit access to each sprite at a time. It clears when editing ends, the connection closes, or the reservation expires.
 - The server records block edits in order, confirms them after writing to disk, and recognizes duplicate operations, including retries that arrive while the first attempt is still being saved. The room restores from its starter project and event log after a reload, reconnect, or server restart.
 - Export your project as an `.sb3` file or download the application's source code.
 
 ## Prototype scope
 
-Both participants can edit the scripts of every sprite and the stage, and manage the sprites themselves. The current editor focuses on code. Costume, sound, and backdrop editing, painting or uploading sprites, project import, extensions, and Scratch accounts are outside the current scope. Custom blocks ("My Blocks") are not reliably shared yet.
+Both participants can edit the scripts, costumes, and sounds of every sprite and the stage, and manage the sprites themselves. Project import, extensions, the backpack, and Scratch accounts are outside the current scope. Which costume a sprite shows is not shared, because each browser runs the project separately. Custom blocks ("My Blocks") are not reliably shared yet.
 
-Participants take turns editing each sprite and can watch each other's work as it happens. The reservation passes automatically. The green flag runs the project separately in each browser, with its own keyboard input, stage state, and random values. Changes to block fields are shared when confirmed.
+Participants take turns editing each sprite, including its costumes and sounds, and can watch each other's work as it happens. The reservation passes automatically. The green flag runs the project separately in each browser, with its own keyboard input, stage state, and random values. Changes to block fields are shared when confirmed.
 
 Editing pauses when the connection drops. Reconnecting restores the last confirmed state, so an unconfirmed edit may be lost. Undo uses Scratch's local history. Offline collaboration, version restore, and resolving concurrent undo operations are outside the current scope.
 
-Anyone with the room link can join. Room files are stored under `data/` on the server. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard or invite revocation. The server limits room creation, unloads idle rooms from memory, and sends a Content-Security-Policy, but it is not hardened for public hosting. The sprite library loads its pictures, costumes, and sounds from Scratch's public asset service (`assets.scratch.mit.edu` and `cdn.assets.scratch.mit.edu`), so browsers contact those servers when someone opens the library or adds a sprite from it.
+Anyone with the room link can join. Room files are stored under `data/` on the server, and the room's costumes and sounds under `data/assets/<room id>/`. A room may hold up to 200 MB of files, each up to 10 MB. The prototype is intended for private use. It currently relies on invite links for access and has no parent dashboard or invite revocation. The server limits room creation, unloads idle rooms from memory, and sends a Content-Security-Policy, but it is not hardened for public hosting. The sprite library loads its pictures, costumes, and sounds from Scratch's public asset service (`assets.scratch.mit.edu` and `cdn.assets.scratch.mit.edu`), so browsers contact those servers when someone opens the library or adds a sprite from it.
 
 ## Architecture
 
-- `server/index.mjs` serves files and creates rooms. The WebSocket endpoint checks the browser's origin.
+- `server/index.mjs` serves files and creates rooms. The WebSocket endpoint checks the browser's origin. `PUT /api/rooms/<id>/assets/<md5>.<ext>` stores a costume or sound; the server checks that the name is the file's MD5 and a known type (`svg`, `png`, `jpg`, `wav`, `mp3`). Stored files are served with a sandboxing Content-Security-Policy, so an SVG cannot run scripts.
 - `server/rooms.mjs` manages participants, reservations, presence, and the event log. Each room is stored as a snapshot (`<id>.json`, replaced atomically) plus an append-only log (`<id>.log`, one JSON event per line), so saving an edit only appends a line. The log is folded into the snapshot every 500 events and when an idle room is unloaded. Once a room has 200 events since its last project snapshot, the server asks the editing browser for its current project. It accepts the project only if no newer edit exists, and then drops the replaced events, so joining stays fast in long sessions. Each connection may send a burst of 500 messages and then 100 per second; a connection that sends faster is closed, and a real client reconnects and resyncs. Rooms nobody has used for 10 minutes are unloaded from memory and reload from disk on the next visit.
 - `public/app.js` embeds the standalone Scratch editor and provides the room interface.
 - `public/i18n.js` contains the English and German interface text.
 - `public/live-client.js` applies editor events, draws cursors and drag previews, and handles reconnection.
+- `public/asset-sync.js` shares costumes, sounds, and backdrops. After a change, it compares each sprite's list of costumes and sounds with the last shared state. If a list differs, it uploads new files to the room's asset store and sends the whole list. The other browser reuses the files it already has and loads the rest from the store, which the editor checks before Scratch's asset service.
 - `public/sprite-sync.js` shares sprite changes. It wraps the Scratch VM methods the editor calls to add, duplicate, delete, rename, reorder, and move sprites and to share blocks with another sprite, and it replays the other person's changes.
 - `scripts/build-editor.mjs` builds the editor and exposes its workspace to the app. `scripts/package-source.mjs` creates the source archive.
 
@@ -111,7 +113,7 @@ npm test
 npm run test:browser
 ```
 
-Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
+Server tests cover room limits, edit reservations, persistence, duplicate operations, sprite operations, the asset store, and presence isolation. Browser tests use separate Chrome sessions to cover cursor and preview movement, dragging blocks out of existing stacks, changing values, duplicating, renaming, moving, and deleting sprites, editing two sprites at once, editing the stage, painting and uploading costumes, sharing sounds and backdrops, switching languages, reconnecting, and exporting projects. Screenshots are saved under `test-results/`.
 
 The browser suite uses a running server on port 4173 or starts one if needed. In CI (`CI` set), it always starts its own server and retries a failed test once. Set `SPRITE_DUET_TEST_PORT` to run it on a separate port.
 
