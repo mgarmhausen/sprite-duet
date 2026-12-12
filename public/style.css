@@ -998,3 +998,28 @@ h1 .idea-line {
 .in-studio button#videoSensing, .in-studio button#faceSensing, .in-studio button#text2speech, .in-studio button#translate, .in-studio button#microbit, .in-studio button#gdxfor, .in-studio button#ev3, .in-studio button#boost, .in-studio button#wedo2 {
     display: none!important;
 }
+
+/* Which sprite and tab the other person has open. */
+.view-mark {
+    position: absolute;
+    left: 0;
+    top: 0;
+    padding: 2px 6px;
+    border-radius: 9px;
+    border: 2px solid #fff;
+    background: var(--person-color);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    box-shadow: 0 2px 6px #2a1a4033;
+    will-change: transform;
+}
+
+.view-mark[hidden] {
+    display: none;
+}

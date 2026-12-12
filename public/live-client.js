@@ -22,6 +22,22 @@ export function safeSvg(source) {
     return group;
 }
 
+const TABS = ['code', 'costumes', 'sounds'];
+/**
+ * Places outside the code area where the other person's pointer is shown, most specific first. A pointer position is
+ * sent as a fraction of the place's size, so it lands on the same spot when the two windows differ in size.
+ * The paint canvas, the waveform and the stage keep their proportions; the others are approximate.
+ */
+const AREAS = [
+    ['paint', '[class*="paint-editor_canvas-container"]'],
+    ['waveform', '[class*="sound-editor_waveform-container"]'],
+    ['assets', '[class*="asset-panel_wrapper"]'],
+    ['stage', '[class*="stage_stage-wrapper"]'],
+    ['targets', '[class*="target-pane_target-pane"]']
+];
+// Places that show the same thing to both people whichever sprite and tab they have open.
+const SHARED_AREAS = new Set(['stage', 'targets']);
+
 export class LiveClient {
     constructor({room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, onTitle, toast, t}) {
         Object.assign(this, {room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, onTitle, toast, t});
@@ -30,6 +46,8 @@ export class LiveClient {
         this.participants = [];
         this.locks = [];
         this.remotes = new Map();
+        // Marks showing which sprite and tab the other person has open, by participant ID.
+        this.views = new Map();
         this.requests = 0;
         this.version = 0;
         // Counts project imports. Edits made before the project was replaced are refused by the server.
@@ -60,6 +78,11 @@ export class LiveClient {
     }
 
     target() { return this.vm.editingTarget?.getName() || ''; }
+    /** The editor tab this browser shows: code, costumes or sounds. */
+    tab() {
+        const tabs = [...document.querySelectorAll('[class*="gui_tab-list"] [role="tab"]')];
+        return TABS[tabs.findIndex(tab => tab.getAttribute('aria-selected') === 'true')] || 'code';
+    }
     setFollowing(value) {this.following = value; this.onFollowChange(value);}
     editingField() { return !!document.querySelector('.blocklyWidgetDiv input:focus, .blocklyDropDownDiv input:focus, [class*="gui_editor-wrapper"] input:focus'); }
     ownedLock() { return this.locks.some(lock => lock.owner === this.id); }
@@ -118,6 +141,7 @@ export class LiveClient {
         }
         if (message.type === 'welcome') {
             this.id = message.id;
+            this.sentView = null;
             this.setParticipants(message.participants);
             this.locks = message.locks;
             // Requests resolve outside this receive chain to avoid blocking their replies.
@@ -454,7 +478,8 @@ export class LiveClient {
             }
             this.down = true;
             clearTimeout(this.releaseTimer);
-            this.pointer = {x: event.clientX, y: event.clientY};
+            this.pointer = {x: event.clientX, y: event.clientY, element: event.target};
+            this.downInCode = !!event.target.closest('.injectionDiv');
             this.acquire().catch(error => {
                 this.workspace.cancelCurrentGesture();
                 this.down = false;
@@ -465,14 +490,14 @@ export class LiveClient {
         }, true);
         document.addEventListener('pointermove', event => {
             if (this.shell.contains(event.target) || this.down) {
-                this.pointer = {x: event.clientX, y: event.clientY};
+                this.pointer = {x: event.clientX, y: event.clientY, element: event.target};
                 // Blockly updates the dragged block later in this pointer event.
                 // Sample after its handlers so cursor and block describe the same frame.
                 if (!this.presenceFrame) this.presenceFrame = requestAnimationFrame(() => {
                     this.presenceFrame = null;
                     this.sendPresence();
                 });
-            } else if (this.pointer) {this.pointer = null; this.send({type: 'presence', presence: null});}
+            } else if (this.pointer) {this.pointer = null; this.hidePresence();}
         }, true);
         document.addEventListener('pointerup', () => {
             this.down = false;
@@ -492,8 +517,24 @@ export class LiveClient {
         this.down = false;
         this.pointer = null;
         this.drag = null;
-        this.send({type: 'presence', presence: null});
+        this.hidePresence();
         this.scheduleRelease();
+    }
+
+    hidePresence() {
+        this.presenceShown = false;
+        this.send({type: 'presence', presence: null});
+    }
+
+    /** The place under the pointer, or null outside them. A drag that started in the code area stays there. */
+    areaAt(pointer) {
+        const element = pointer.element;
+        if ((this.down && this.downInCode) || element?.closest?.('.injectionDiv')) return {name: 'code'};
+        for (const [name, selector] of AREAS) {
+            const found = element?.closest?.(selector);
+            if (found) return {name, element: found};
+        }
+        return null;
     }
 
     serializeBlock(block) {
@@ -514,6 +555,18 @@ export class LiveClient {
         const now = performance.now();
         if (!force && now - (this.lastSent || 0) < 40) return;
         this.lastSent = now;
+        const area = this.areaAt(this.pointer);
+        if (!area) {
+            if (this.presenceShown) this.hidePresence();
+            return;
+        }
+        this.presenceShown = true;
+        const place = {target: this.target(), tab: this.tab(), area: area.name, down: this.down};
+        if (area.name !== 'code') {
+            const rect = area.element.getBoundingClientRect();
+            this.send({type: 'presence', presence: {...place, x: (this.pointer.x - rect.left) / rect.width, y: (this.pointer.y - rect.top) / rect.height}});
+            return;
+        }
         const {workspace} = this;
         const xy = this.workspacePoint(this.pointer.x, this.pointer.y);
         // Drag-start UI events may be delayed until the next event flush.
@@ -526,7 +579,7 @@ export class LiveClient {
             const position = this.drag.block.getRelativeToSurfaceXY();
             drag = {id: this.drag.block.id, svg: this.drag.svg, x: position.x, y: position.y};
         }
-        this.send({type: 'presence', presence: {target: this.target(), x: xy.x, y: xy.y, down: this.down, drag, scale: workspace.scale, scrollX: workspace.scrollX, scrollY: workspace.scrollY}});
+        this.send({type: 'presence', presence: {...place, x: xy.x, y: xy.y, drag, scale: workspace.scale, scrollX: workspace.scrollX, scrollY: workspace.scrollY}});
     }
 
     receivePresence({id, presence}) {
@@ -566,7 +619,7 @@ export class LiveClient {
             remote.ghost.setAttribute('width', Math.ceil(Math.max(1, bounds.x + bounds.width)));
             remote.ghost.setAttribute('height', Math.ceil(Math.max(1, bounds.y + bounds.height)));
         }
-        if (this.following && this.ready) {
+        if (this.following && this.ready && presence.area === 'code') {
             this.workspace.setScale(presence.scale);
             this.workspace.scroll(presence.scrollX, presence.scrollY);
         }
@@ -584,19 +637,23 @@ export class LiveClient {
         const elapsed = Math.min(64, now - (this.lastRenderTime ?? now - 16.67));
         const blend = 1 - Math.exp(-elapsed / 40);
         this.lastRenderTime = now;
-        const matrix = this.workspace.getCanvas()?.getScreenCTM();
         const rect = this.shell.getBoundingClientRect();
-        if (matrix) for (const remote of this.remotes.values()) {
+        const target = this.target();
+        const tab = this.tab();
+        const matrix = tab === 'code' ? this.workspace.getCanvas()?.getScreenCTM() : null;
+        for (const remote of this.remotes.values()) {
             const p = remote.presence;
-            const visible = p?.target === this.target() && now - remote.updated < 6000;
-            remote.pointer.hidden = !visible;
-            remote.ghost.style.display = visible && p.drag ? '' : 'none';
-            if (!visible) continue;
-            const point = new DOMPoint(p.x, p.y).matrixTransform(matrix);
+            const point = p && now - remote.updated < 6000 ? this.screenPoint(p, {target, tab, matrix}) : null;
+            remote.pointer.hidden = !point;
+            remote.ghost.style.display = point && p.drag ? '' : 'none';
+            if (!point) continue;
             const x = point.x - rect.left;
             const y = point.y - rect.top;
-            remote.x = remote.x === undefined ? x : remote.x + (x - remote.x) * blend;
-            remote.y = remote.y === undefined ? y : remote.y + (y - remote.y) * blend;
+            // A pointer that moves to another place jumps there instead of gliding across the screen.
+            const jump = remote.x === undefined || remote.area !== p.area;
+            remote.area = p.area;
+            remote.x = jump ? x : remote.x + (x - remote.x) * blend;
+            remote.y = jump ? y : remote.y + (y - remote.y) * blend;
             remote.pointer.style.transform = `translate(${remote.x}px,${remote.y}px)`;
             remote.pointer.classList.toggle('pressed', p.down);
             if (p.drag) {
@@ -614,7 +671,79 @@ export class LiveClient {
                 remote.ghost.style.transform = `translate(${remote.ghostX}px,${remote.ghostY}px) scale(${this.workspace.scale})`;
             } else remote.dragId = null;
         }
+        this.renderViews(rect, target, tab);
         this.frame = requestAnimationFrame(() => this.animate());
+    }
+
+    /**
+     * Where a remote pointer is on this screen, or null when this browser does not show that place. Code, costumes
+     * and sounds belong to one sprite, so they only show a pointer to someone on the same sprite and tab.
+     */
+    screenPoint(p, {target, tab, matrix}) {
+        const area = p.area || 'code';
+        if (!SHARED_AREAS.has(area) && (p.target !== target || (p.tab || 'code') !== tab)) return null;
+        if (area === 'code') return matrix ? new DOMPoint(p.x, p.y).matrixTransform(matrix) : null;
+        const selector = AREAS.find(([name]) => name === area)?.[1];
+        const element = selector && document.querySelector(selector);
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        if (!box.width || !box.height) return null;
+        return {x: box.left + p.x * box.width, y: box.top + p.y * box.height};
+    }
+
+    /** Tells the other person which sprite and tab this browser shows, when that changes. */
+    sendView(target, tab) {
+        if (!this.ready || (this.sentView?.target === target && this.sentView?.tab === tab)) return;
+        if (this.send({type: 'view', target, tab})) this.sentView = {target, tab};
+    }
+
+    /** The sprite list entry that shows a sprite or the stage. */
+    tileFor(name) {
+        if (name === this.vm.runtime.getTargetForStage()?.getName()) return document.querySelector('[class*="stage-selector_stage-selector"]');
+        for (const tile of document.querySelectorAll('[class*="sprite-selector-item_sprite-selector-item"]')) {
+            if (tile.querySelector('[class*="sprite-selector-item_sprite-name"]')?.textContent === name) return tile;
+        }
+        return null;
+    }
+
+    /**
+     * Marks the sprite the other person has open with their name, and, when it is the sprite shown here, the tab
+     * they have open. The marks are drawn over the editor, so they follow scrolling without changing its elements.
+     */
+    renderViews(rect, target, tab) {
+        this.sendView(target, tab);
+        const list = document.querySelector('[class*="sprite-selector_scroll-wrapper"]')?.getBoundingClientRect();
+        const tabs = [...document.querySelectorAll('[class*="gui_tab-list"] [role="tab"]')];
+        const stage = this.vm.runtime.getTargetForStage()?.getName();
+        const others = this.ready ? this.participants.filter(person => person.id !== this.id && person.view) : [];
+        for (const [id, marks] of this.views) {
+            if (others.some(person => person.id === id)) continue;
+            marks.sprite.remove();
+            marks.tab.remove();
+            this.views.delete(id);
+        }
+        for (const person of others) {
+            let marks = this.views.get(person.id);
+            if (!marks) {
+                marks = {sprite: document.createElement('span'), tab: document.createElement('span')};
+                marks.sprite.className = 'view-mark sprite-mark';
+                marks.tab.className = 'view-mark tab-mark';
+                for (const mark of [marks.sprite, marks.tab]) {
+                    mark.style.setProperty('--person-color', person.color);
+                    mark.textContent = person.name;
+                    this.layer.appendChild(mark);
+                }
+                this.views.set(person.id, marks);
+            }
+            const tile = this.tileFor(person.view.target)?.getBoundingClientRect();
+            // Sprites scrolled out of the list have no visible entry to mark.
+            const shown = !!tile && (person.view.target === stage || (!!list && tile.top >= list.top - 1 && tile.bottom <= list.bottom + 1));
+            marks.sprite.hidden = !shown;
+            if (shown) marks.sprite.style.transform = `translate(${tile.left - rect.left + 2}px,${tile.top - rect.top - 8}px)`;
+            const tabBox = person.view.target === target ? tabs[TABS.indexOf(person.view.tab)]?.getBoundingClientRect() : null;
+            marks.tab.hidden = !tabBox;
+            if (tabBox) marks.tab.style.transform = `translate(${tabBox.right - rect.left - 14}px,${tabBox.top - rect.top - 8}px)`;
+        }
     }
 
     fail(error) {

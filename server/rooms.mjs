@@ -139,15 +139,32 @@ function checkOperation(room, operation) {
     return {error: 'unsupportedEdit'};
 }
 
+const TABS = new Set(['code', 'costumes', 'sounds']);
+// Places outside the code area, where the pointer is a fraction of the place's size.
+const PRESENCE_AREAS = new Set(['paint', 'waveform', 'assets', 'stage', 'targets']);
+
+/** Which sprite and tab a participant has open, or null if the message does not describe one. */
+function cleanView(view) {
+    if (!isObject(view) || typeof view.target !== 'string' || !TABS.has(view.tab)) return null;
+    return {target: view.target.slice(0, MAX_TARGET_NAME), tab: view.tab};
+}
+
 function cleanPresence(p) {
-    if (!isObject(p) || typeof p.target !== 'string' || ![p.x, p.y, p.scale, p.scrollX, p.scrollY].every(Number.isFinite)) return null;
+    if (!isObject(p) || typeof p.target !== 'string' || ![p.x, p.y].every(Number.isFinite)) return null;
+    const place = {target: p.target.slice(0, MAX_TARGET_NAME), tab: TABS.has(p.tab) ? p.tab : 'code', down: !!p.down};
+    const area = p.area ?? 'code';
+    if (PRESENCE_AREAS.has(area)) {
+        if (![p.x, p.y].every(value => value >= -1 && value <= 2)) return null;
+        return {...place, area, x: p.x, y: p.y};
+    }
+    if (area !== 'code' || ![p.scale, p.scrollX, p.scrollY].every(Number.isFinite)) return null;
     let drag = null;
     if (p.drag) {
         const {id, svg, x, y} = p.drag;
         if (typeof svg !== 'string' || svg.length > MAX_SVG_LENGTH || ![x, y].every(Number.isFinite)) return null;
         drag = {id: typeof id === 'string' ? id.slice(0, 100) : null, svg, x, y};
     }
-    return {target: p.target.slice(0, MAX_TARGET_NAME), x: p.x, y: p.y, scale: p.scale, scrollX: p.scrollX, scrollY: p.scrollY, down: !!p.down, drag};
+    return {...place, area, x: p.x, y: p.y, scale: p.scale, scrollX: p.scrollX, scrollY: p.scrollY, drag};
 }
 
 /**
@@ -405,14 +422,14 @@ export class Rooms {
         if (this.rooms.get(room.id) !== room) return undefined;
         if (room.clients.size >= 2) return null;
         const used = new Set([...room.clients.values()].map(client => client.color));
-        const client = {id: randomUUID(), socket, name: String(name || 'Guest').trim().slice(0, 24) || 'Guest', color: COLORS.find(color => !used.has(color)), lastPresence: 0};
+        const client = {id: randomUUID(), socket, name: String(name || 'Guest').trim().slice(0, 24) || 'Guest', color: COLORS.find(color => !used.has(color)), lastPresence: 0, view: null};
         room.clients.set(client.id, client);
         room.lastActive = Date.now();
         return client;
     }
 
     participants(room) {
-        return [...room.clients.values()].map(({id, name, color}) => ({id, name, color}));
+        return [...room.clients.values()].map(({id, name, color, view}) => ({id, name, color, view}));
     }
 
     send(client, message) {
@@ -584,6 +601,11 @@ export class Rooms {
             this.release(room, client, message.target);
         } else if (message.type === 'event' || message.type === 'operation') {
             await this.record(room, client, message, reply);
+        } else if (message.type === 'view') {
+            const view = cleanView(message);
+            if (!view || (view.target === client.view?.target && view.tab === client.view?.tab)) return;
+            client.view = view;
+            this.broadcast(room, {type: 'participants', participants: this.participants(room)});
         } else if (message.type === 'presence') {
             const now = Date.now();
             if (now - client.lastPresence < 20 && message.presence) return;
