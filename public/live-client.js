@@ -23,8 +23,8 @@ export function safeSvg(source) {
 }
 
 export class LiveClient {
-    constructor({room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, toast, t}) {
-        Object.assign(this, {room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, toast, t});
+    constructor({room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, onTitle, toast, t}) {
+        Object.assign(this, {room, name, vm, workspace, Blockly, onStatus, onParticipants, onActivity, onFollowChange, onTitle, toast, t});
         this.pending = new Map();
         this.lockRequests = new Map();
         this.participants = [];
@@ -32,6 +32,9 @@ export class LiveClient {
         this.remotes = new Map();
         this.requests = 0;
         this.version = 0;
+        // Counts project imports. Edits made before the project was replaced are refused by the server.
+        this.epoch = 0;
+        this.title = null;
         this.ready = false;
         this.replaying = false;
         this.pointer = null;
@@ -133,6 +136,13 @@ export class LiveClient {
             if (!this.ready) {this.buffered ||= []; this.buffered.push(message); return;}
             await this.applyItem(message);
             this.version = Math.max(this.version, message.version);
+        } else if (message.type === 'replaced') {
+            // The other person loaded a project file. Everything here refers to the old project.
+            const person = this.participants.find(item => item.id === message.by);
+            this.toast(this.t('projectReplacedBy', {name: person?.name || this.t('friend')}));
+            this.ready = false;
+            // Not awaited: the reload's requests are answered through this receive chain.
+            this.queue = this.queue.catch(() => {}).then(() => this.resync());
         } else if (message.type === 'full') {
             this.onStatus(this.t('full'), false);
             const detail = this.t('roomFull');
@@ -173,6 +183,8 @@ export class LiveClient {
             await this.vm.loadProject(JSON.stringify(state.project));
             // Workspace updates load XML and flush asynchronously.
             await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 60)));
+            this.epoch = state.epoch;
+            this.setTitle(state.title);
             for (const event of state.events) await this.applyItem(event);
             this.version = state.version;
             for (const event of this.buffered || []) if (event.version > state.version) {await this.applyItem(event); this.version = event.version;}
@@ -183,6 +195,59 @@ export class LiveClient {
             this.onStatus(this.t('saved'));
             document.querySelector('#loading').hidden = true;
         } finally {this.replaying = false;}
+    }
+
+    async resync() {
+        try {await this.restore(await this.request({type: 'sync'}));} catch (error) {this.fail(error);}
+    }
+
+    setTitle(title) {
+        this.title = title;
+        this.onTitle?.(title);
+    }
+
+    /** Renames the project for both. */
+    renameProject(title) {
+        this.setTitle(title);
+        this.sendOperation({type: 'project-title', title});
+    }
+
+    /**
+     * Replaces the project for both with a Scratch file. The file is loaded here first, its costumes and sounds are
+     * uploaded, and the server stores the result only if the other person is not editing. Either way this browser then
+     * loads the room's project again, as joining does, so the shown project is the stored one.
+     */
+    async importProject(file) {
+        const title = file.name.replace(/\.sb3$/i, '').replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || this.t('projectTitle');
+        const data = await file.arrayBuffer();
+        const run = this.queue.catch(() => {}).then(async () => {
+            if (!this.ready) throw new Error(this.t('waitConnection'));
+            if (this.locks.some(lock => lock.owner !== this.id)) throw new Error(this.t('importBusy'));
+            this.ready = false;
+            this.replaying = true;
+            try {
+                this.workspace.cancelCurrentGesture();
+                this.vm.stopAll();
+                try {
+                    await this.vm.loadProject(data);
+                } catch (error) {
+                    // Loading fails before replacing anything when the file needs an extension that is not shared.
+                    throw new Error(this.t(String(error?.message ?? error).startsWith('Extension is not shared') ? 'importExtensions' : 'importInvalid'));
+                }
+                await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 60)));
+                const project = serializeStable(this.vm);
+                for (const target of this.vm.runtime.targets) if (target.isOriginal) await this.assets.upload(this.assets.pending(target));
+                await this.request({type: 'import', project, title});
+            } finally {this.replaying = false;}
+        });
+        this.queue = run.catch(() => {}).then(() => this.resync());
+        try {
+            await run;
+            this.toast(this.t('imported', {name: title}));
+        } catch (error) {
+            this.toast(error.message);
+        }
+        await this.queue;
     }
 
     setParticipants(participants) {
@@ -235,6 +300,8 @@ export class LiveClient {
 
     /** Saves edits in order. A refused edit means this browser is out of step, so it reloads the room's state. */
     save(payload, lockTarget, prepare) {
+        // The project the edit was made in, so the server can refuse it once that project was replaced.
+        payload = {...payload, epoch: this.epoch};
         this.onStatus(this.t('saving'));
         this.queue = this.queue.then(async () => {
             if (!this.ready) throw new Error(this.t('waitConnection'));
@@ -249,7 +316,7 @@ export class LiveClient {
             this.ready = false;
             this.down = false;
             this.drag = null;
-            try {await this.restore(await this.request({type: 'sync'}));} catch (syncError) {this.fail(syncError);}
+            await this.resync();
         });
         this.scheduleRelease();
     }
@@ -264,7 +331,7 @@ export class LiveClient {
         this.queue = this.queue.then(async () => {
             if (!this.ready) return;
             const project = serializeStable(this.vm);
-            const result = await this.request({type: 'snapshot', version: this.version, project});
+            const result = await this.request({type: 'snapshot', version: this.version, epoch: this.epoch, project});
             // Everyone who joins now loads this snapshot; match what loading it does.
             if (result.accepted) for (const target of this.vm.runtime.targets) if (target.isOriginal) stripLikeLoading(target);
         }).catch(error => console.warn('Project snapshot was not saved', error)).finally(() => {this.snapshotPending = false;});
@@ -278,7 +345,8 @@ export class LiveClient {
         const replaying = this.replaying;
         this.replaying = true;
         try {
-            if (item.operation.type === 'target-assets') await this.assets.apply(item.operation);
+            if (item.operation.type === 'project-title') this.setTitle(item.operation.title);
+            else if (item.operation.type === 'target-assets') await this.assets.apply(item.operation);
             else {
                 await this.applyOperation(item.operation);
                 this.assets.rebaseAll();

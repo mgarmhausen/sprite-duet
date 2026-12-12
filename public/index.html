@@ -52,12 +52,14 @@
   <div id="studio" hidden>
     <header class="studio-header">
       <a href="/" class="brand"><span class="brand-icon">▧</span> SpriteDuet</a><span class="header-divider"></span>
-      <div class="project-title"><strong data-text="projectTitle"></strong> <span data-text="privateRoom"></span></div>
+      <div class="project-title"><input id="project-title" maxlength="100" autocomplete="off" spellcheck="false" data-label="projectTitleLabel" data-title="projectTitleLabel"> <span data-text="privateRoom"></span></div>
       <div class="header-actions">
         <span id="save-status" role="status"><span class="status-dot"></span> <span data-text="connecting"></span></span>
         <div id="participants"></div>
         <label class="locale-picker"><span data-text="language"></span> <select data-language><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select></label>
         <button id="invite" class="button small"><span aria-hidden="true">↗</span> <span data-text="invite"></span></button>
+        <button id="import" class="button small secondary" data-title="importProject">↑ .sb3</button>
+        <input id="import-file" type="file" accept=".sb3" hidden>
         <button id="download" class="button small secondary" data-title="download">↓ .sb3</button>
       </div>
     </header>
@@ -73,6 +75,12 @@
       <label for="nickname" data-text="nickname"></label><input id="nickname" name="nickname" maxlength="24" data-placeholder="nickExample" autocomplete="off" required>
       <button type="submit" class="button primary"><span class="button-label" data-text="join"></span><span aria-hidden="true">→</span></button>
       <small data-text="joinHint"></small>
+    </form>
+  </dialog>
+  <dialog id="import-dialog">
+    <form method="dialog">
+      <div class="dialog-icon">↑</div><h2 data-text="importTitle"></h2><p id="import-text"></p>
+      <div class="dialog-actions"><button value="cancel" class="button secondary" data-text="cancel"></button><button value="load" class="button primary" data-text="importConfirm"></button></div>
     </form>
   </dialog>
   <div id="toast" role="status" hidden></div>

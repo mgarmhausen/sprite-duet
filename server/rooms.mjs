@@ -11,6 +11,9 @@ const MAX_EVENT_BYTES = 256 * 1024;
 // Adding a sprite sends its whole serialized definition, which can be larger than a block event.
 const MAX_OPERATION_BYTES = 768 * 1024;
 const MAX_TARGET_NAME = 100;
+const MAX_TITLE = 100;
+// An imported project arrives in one message, so it may be larger than any single edit.
+export const MAX_PROJECT_BYTES = 4 * 1024 * 1024;
 const MAX_TARGETS = 50;
 // Names Scratch reserves for menus such as "go to mouse-pointer"; a sprite with one of them would be unreachable.
 const RESERVED_NAMES = new Set(['_mouse_', '_stage_', '_edge_', '_myself_', '_random_']);
@@ -61,6 +64,14 @@ function applyToTargets(targets, operation) {
     }
 }
 
+/** A project title: text without line breaks, at most MAX_TITLE characters, not only spaces. */
+export const validTitle = title => typeof title === 'string' && title.trim().length > 0 && title.length <= MAX_TITLE && !/[\r\n]/.test(title);
+
+/** Updates the room's title for a title operation. */
+function applyToRoom(room, operation) {
+    if (operation.type === 'project-title') room.title = operation.title;
+}
+
 const isSprite = (targets, name) => typeof name === 'string' && targets.get(name)?.isStage === false;
 const freeName = (targets, name) => validName(name) && !targets.has(name) && !RESERVED_NAMES.has(name);
 const validVariable = variable => isObject(variable) && typeof variable.id === 'string' && typeof variable.name === 'string' && typeof variable.type === 'string';
@@ -95,6 +106,7 @@ function checkOperation(room, operation) {
     const {targets} = room;
     const {type, target} = operation;
     if (type === 'extension-add') return SHARED_EXTENSIONS.has(operation.id) ? {lock: null} : {error: 'unsupportedEdit'};
+    if (type === 'project-title') return validTitle(operation.title) ? {lock: null} : {error: 'unsupportedEdit'};
     if (type === 'sprite-add') {
         const {sprite} = operation;
         const valid = isObject(sprite) && sprite.isStage !== true && freeName(targets, sprite.name) && isObject(sprite.blocks) &&
@@ -226,7 +238,7 @@ export class Rooms {
     async create() {
         await this.count();
         const id = randomBytes(18).toString('base64url');
-        const room = this.hydrate({id, project: null, events: [], version: 0});
+        const room = this.hydrate({id, project: null, events: [], version: 0, title: null, epoch: 0});
         this.rooms.set(id, room);
         await this.snapshot(room);
         this.stored++;
@@ -234,7 +246,8 @@ export class Rooms {
     }
 
     hydrate(stored) {
-        const room = {...stored, clients: new Map(), locks: new Map(), operations: new Map(), inflight: new Map(), logged: 0, issued: stored.version, lastActive: Date.now()};
+        // Rooms stored before titles and imports existed have neither field.
+        const room = {title: null, epoch: 0, ...stored, clients: new Map(), locks: new Map(), operations: new Map(), inflight: new Map(), logged: 0, issued: stored.version, lastActive: Date.now()};
         for (const item of room.events) room.operations.set(item.operationId, item.version);
         this.rebuildTargets(room);
         return room;
@@ -244,6 +257,11 @@ export class Rooms {
     rebuildTargets(room) {
         room.targets = targetsOf(room.project);
         for (const item of room.events) if (item.operation) applyToTargets(room.targets, item.operation);
+    }
+
+    /** What a joining or resyncing client loads. */
+    state(room) {
+        return {type: 'state', project: room.project, events: room.events, version: room.version, title: room.title, epoch: room.epoch};
     }
 
     async get(id) {
@@ -286,7 +304,10 @@ export class Rooms {
             if (item.version <= room.version) return;
             room.events.push(item);
             this.remember(room, item);
-            if (item.operation) applyToTargets(room.targets, item.operation);
+            if (item.operation) {
+                applyToTargets(room.targets, item.operation);
+                applyToRoom(room, item.operation);
+            }
             room.version = item.version;
             room.logged++;
         });
@@ -308,7 +329,7 @@ export class Rooms {
     /** Atomically replaces the snapshot with the full room state, then clears the log. */
     snapshot(room) {
         return this.enqueue(room, async () => {
-            const data = JSON.stringify({id: room.id, project: room.project, events: room.events, version: room.version});
+            const data = JSON.stringify({id: room.id, project: room.project, events: room.events, version: room.version, title: room.title, epoch: room.epoch});
             await mkdir(this.directory, {recursive: true});
             const file = this.file(room.id, 'json');
             await writeFile(`${file}.tmp`, data);
@@ -437,6 +458,8 @@ export class Rooms {
         const pending = room.inflight.get(operationId);
         if (pending) await pending.catch(() => {});
         if (room.operations.has(operationId)) return reply({type: 'ack', version: room.operations.get(operationId), operationId});
+        // Edits made before the project was replaced refer to blocks and sprites that no longer exist.
+        if (message.epoch !== room.epoch) return reply({type: 'rejected', code: 'projectReplaced'});
         const owns = target => {
             const lock = room.locks.get(target);
             return !!lock && lock.owner === client.id && lock.until >= Date.now();
@@ -463,6 +486,8 @@ export class Rooms {
         // Apply sprite operations to the target list right away, so the next message is checked against them.
         if (item.operation) this.applyLocks(room, item.operation);
         if (item.operation) applyToTargets(room.targets, item.operation);
+        const title = room.title;
+        if (item.operation) applyToRoom(room, item.operation);
         const write = this.append(room, item);
         room.inflight.set(operationId, write);
         try {
@@ -470,6 +495,7 @@ export class Rooms {
         } catch (error) {
             console.error('Could not persist room event', room.id, error);
             this.rebuildTargets(room);
+            room.title = title;
             reply({type: 'error', code: 'saveFailed'});
             return;
         } finally {
@@ -491,6 +517,35 @@ export class Rooms {
         this.broadcast(room, {type: 'locks', locks: this.locks(room)});
     }
 
+    /**
+     * Replaces the room's project with one the client loaded from a file. Only while the other person is not editing,
+     * and once every earlier edit is stored. The project starts a new epoch, so edits made against the old one are
+     * rejected, and the other person reloads.
+     */
+    async import(room, client, message, reply) {
+        const othersEditing = [...room.locks.values()].some(lock => lock.owner !== client.id && lock.until >= Date.now());
+        if (othersEditing) return reply({type: 'rejected', code: 'importBusy'});
+        if (room.issued !== room.version) return reply({type: 'rejected', code: 'importBusy'});
+        const {project, title} = message;
+        if (!validProject(project) || !validTitle(title) || Buffer.byteLength(JSON.stringify(project)) > MAX_PROJECT_BYTES) return reply({type: 'rejected', code: 'importInvalid'});
+        const previous = {project: room.project, events: room.events, version: room.version, title: room.title, epoch: room.epoch};
+        Object.assign(room, {project, events: [], version: ++room.issued, title, epoch: room.epoch + 1});
+        this.rebuildTargets(room);
+        room.locks.clear();
+        try {
+            await this.snapshot(room);
+        } catch (error) {
+            console.error('Could not save imported project', room.id, error);
+            Object.assign(room, previous);
+            room.issued = room.version;
+            this.rebuildTargets(room);
+            return reply({type: 'error', code: 'saveFailed'});
+        }
+        this.broadcast(room, {type: 'locks', locks: []});
+        this.broadcast(room, {type: 'replaced', by: client.id}, client.id);
+        reply({type: 'import-result', version: room.version, epoch: room.epoch});
+    }
+
     async handle(room, client, message) {
         if (!message || typeof message.type !== 'string') return;
         room.lastActive = Date.now();
@@ -501,11 +556,13 @@ export class Rooms {
                 this.rebuildTargets(room);
                 await this.snapshot(room);
             }
-            reply({type: 'state', project: room.project, events: room.events, version: room.version});
+            reply(this.state(room));
+        } else if (message.type === 'import') {
+            await this.import(room, client, message, reply);
         } else if (message.type === 'snapshot') {
             // The editing client sends its project at a version both sides agree on, so joiners replay fewer events.
             const othersEditing = [...room.locks.values()].some(lock => lock.owner !== client.id);
-            const current = message.version === room.version && room.issued === room.version && room.events.length > 0;
+            const current = message.epoch === room.epoch && message.version === room.version && room.issued === room.version && room.events.length > 0;
             if (!current || othersEditing || !validProject(message.project)) return reply({type: 'snapshot-result', accepted: false});
             room.project = message.project;
             room.events = [];
@@ -513,7 +570,7 @@ export class Rooms {
             await this.snapshot(room);
             reply({type: 'snapshot-result', accepted: true});
         } else if (message.type === 'sync') {
-            reply({type: 'state', project: room.project, events: room.events, version: room.version});
+            reply(this.state(room));
         } else if (message.type === 'lock') {
             this.expire(room);
             const target = message.target;
